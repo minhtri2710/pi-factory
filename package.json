@@ -1,0 +1,38 @@
+{
+  "name": "pi-factory",
+  "version": "1.0.0",
+  "description": "Global Pi factories: FACTORY.md definitions run by hand or unattended in an isolated clone with a fail-closed capability set, with lifecycle, history and control.",
+  "type": "module",
+  "keywords": [
+    "pi-package"
+  ],
+  "license": "MIT",
+  "bin": {
+    "pi-factory-run": "./run.ts"
+  },
+  "dependencies": {
+    "@minhtri2710/pi-durable-shared": "latest",
+    "yaml": "2.9.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": ">=1.10.0",
+    "@earendil-works/pi-coding-agent": ">=1.10.0",
+    "typebox": ">=1.4.7"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@types/node": "^22.20.7",
+    "typebox": "1.4.7",
+    "typescript": "^7.0.2"
+  },
+  "scripts": {
+    "test": "node --test *.test.ts",
+    "typecheck": "tsc -p ."
+  }
+}
