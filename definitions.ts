@@ -16,7 +16,7 @@ const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as 
 export const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const CRON_FIELD = /^[0-9*,/-]+$/;
 
-/** A command the harness runs confined in the clone (see sandbox.ts); `network` lets it open connections. */
+/** A command the harness runs in a microVM over the clone (see sandbox.ts); `network` gives it public HTTP(S). */
 export type Check = { name: string; command: string; network: boolean };
 export type Factory = {
   name: string; description: string; repo: string; ref: string; mode: Mode; model: string; thinking: (typeof THINKING)[number];

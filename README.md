@@ -4,7 +4,7 @@ Global Pi factories: FACTORY.md definitions run by hand or unattended in an isol
 
 ## Sandbox
 
-Checks (the `run_check` tool and the checks after a run) run under macOS `sandbox-exec` (sandbox.ts). They can read system locations, Node's install and the clone. They can write only the clone (not its `.git`) and a per-run scratch directory, which holds HOME and TMPDIR. They get no network unless the check sets `network: true`, and only PATH, locale, TZ and USER/LOGNAME from the environment. On any other platform, or without `/usr/bin/sandbox-exec`, a factory with checks is refused before it runs. `/opt` and `/Library` stay readable (Homebrew and system frameworks need them). `sandbox-exec` is deprecated by Apple but still ships with macOS.
+Checks (the `run_check` tool and the checks after a run) run in Gondolin microVMs (sandbox.ts in `@minhtri2710/pi-durable-shared`) that see only the run's clone (writable, its git metadata read-only) and a per-run scratch directory holding HOME and TMPDIR, none of your home, environment or the host's loopback. A check gets public HTTP(S) only when it sets `network: true`, in a VM of its own; the others share an offline VM. Gondolin needs macOS on Apple silicon (krun) and builds a guest image with git into `~/.cache/pi-durable-shared/gondolin` on first use, fetched from the Alpine mirror. Where a VM cannot start, a factory with checks is refused before it runs; one without checks needs no VM.
 
 ## Budget
 

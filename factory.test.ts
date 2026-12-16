@@ -12,7 +12,7 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { parseFactory } from "./definitions.ts";
 import { hashOf, runFactory } from "./runner.ts";
 import { withStore } from "./store.ts";
-import { runConfined } from "@minhtri2710/pi-durable-shared/sandbox";
+import { Sandbox } from "@minhtri2710/pi-durable-shared/sandbox";
 import { runUnattended, unattendedRefusal } from "./unattended.ts";
 
 const front = (fields: string, prompt = "Look at the repo and report.") => "---\n" + fields + "\n---\n" + prompt + "\n";
@@ -135,7 +135,8 @@ test("a propose run keeps its change as a patch and runs its checks; the agent r
   } finally { await rm(s.root, { recursive: true, force: true }); }
 });
 
-/** A listener on localhost, a fake home with a secret, and a credential variable: what a confined check must not reach. */
+/** A listener on localhost, a fake home with a secret, and a credential variable: what a sandboxed check must not reach. */
+const fetch = "curl -sSf -o /dev/null --max-time 15 https://registry.npmjs.org/-/ping";
 async function escapeTargets(root: string) {
   const server = createServer((socket) => socket.end("hello")).listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
@@ -144,11 +145,11 @@ async function escapeTargets(root: string) {
   await mkdir(join(root, "home", ".ssh"), { recursive: true });
   await writeFile(key, "PRIVATE KEY");
   process.env.FAKE_API_KEY = "sk-secret";
-  const connect = `node -e 'require("net").connect(${port}, "127.0.0.1").on("data", () => process.exit(0)).on("error", () => process.exit(7))'`;
+  const connect = `node -e 'require("net").connect(${port}, "127.0.0.1").on("data", () => process.exit(0)).on("error", () => process.exit(7)); setTimeout(() => process.exit(8), 3000)'`;
   return { server, key, outside, connect, close: () => { server.close(); delete process.env.FAKE_API_KEY; } };
 }
 
-test("checks run confined: no writes outside the clone or to its .git, no home secrets, credentials or network unless allowed", async () => {
+test("checks run sandboxed: no writes outside the clone or to its .git, no home secrets, credentials or host loopback, network only when allowed", async () => {
   const s = await setup();
   const t = await escapeTargets(s.root);
   try {
@@ -169,29 +170,31 @@ test("checks run confined: no writes outside the clone or to its .git, no home s
       ["env", 'test -z "$FAKE_API_KEY"'],
       ["git-config", "git config core.fsmonitor 'touch /tmp/pwned'"],
       ["net", t.connect],
+      ["https", fetch],
     ];
-    const fields = "\nchecks:\n" + checks.map(([name, command]) => `  - name: ${name}\n    command: ${JSON.stringify(command)}\n`).join("") + `  - name: net-allowed\n    command: ${JSON.stringify(t.connect)}\n    network: true\n`;
+    const fields = "\nchecks:\n" + checks.map(([name, command]) => `  - name: ${name}\n    command: ${JSON.stringify(command)}\n`).join("") + `  - name: https-allowed\n    command: ${JSON.stringify(fetch)}\n    network: true\n  - name: loopback-allowed\n    command: ${JSON.stringify(t.connect)}\n    network: true\n`;
     const outcome = await runFactory(s.deps, factoryOf(s.repo, fields, "verify"), "S", "manual");
     assert.equal(outcome.status, "error", "the verify run's normal check left built.txt, which verify mode discards");
-    assert.deepEqual(outcome.checks.map((check) => [check.name, check.code === 0]), [["normal", true], ["write-out", false], ["read-key", false], ["env", true], ["git-config", false], ["net", false], ["net-allowed", true]], JSON.stringify(outcome.checks));
-    assert.match(outcome.checks[1]!.output, /Operation not permitted/);
+    assert.deepEqual(outcome.checks.map((check) => [check.name, check.code === 0]), [["normal", true], ["write-out", false], ["read-key", false], ["env", true], ["git-config", false], ["net", false], ["https", false], ["https-allowed", true], ["loopback-allowed", false]], JSON.stringify(outcome.checks));
+    assert.match(outcome.checks[1]!.output, /can't create/);
     assert.equal(existsSync(t.outside), false);
   } finally { t.close(); await rm(s.root, { recursive: true, force: true }); }
 });
 
-test("where commands cannot be confined they are refused, never run unconfined", async () => {
+test("where commands cannot be sandboxed they are refused, never run unconfined", async () => {
   const s = await setup();
-  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const runner = process.env.GONDOLIN_KRUN_RUNNER;
   const marker = join(s.root, "ran.txt");
-  Object.defineProperty(process, "platform", { value: "linux" });
+  process.env.GONDOLIN_KRUN_RUNNER = "/nonexistent/gondolin-krun-runner";
+  const sandbox = new Sandbox({ work: s.repo, gitDir: join(s.repo, ".git"), scratch: s.root }, { network: false });
   try {
-    await assert.rejects(runConfined(`touch ${marker}`, { work: s.repo, scratch: s.root, network: false }, { timeoutMs: 5000 }), /linux does not have; they are refused/);
+    await assert.rejects(sandbox.run(`touch ${marker}`, { timeoutMs: 5000 }));
     const outcome = await runFactory(s.deps, factoryOf(s.repo, `\nchecks: [{ name: t, command: touch ${marker} }]`, "verify"), "S", "manual");
     assert.equal(outcome.status, "error");
     assert.match(outcome.error!, /its checks cannot run: .*refused/);
     assert.equal(existsSync(marker), false);
     assert.equal(s.faux.state.callCount, 0, "nothing was spent");
-  } finally { Object.defineProperty(process, "platform", platform); await rm(s.root, { recursive: true, force: true }); }
+  } finally { await sandbox.close(); if (runner === undefined) delete process.env.GONDOLIN_KRUN_RUNNER; else process.env.GONDOLIN_KRUN_RUNNER = runner; await rm(s.root, { recursive: true, force: true }); }
 });
 
 test("budget, turn limit, a model without price, and a cancel stored by another process each stop a run", async () => {

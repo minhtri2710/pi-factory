@@ -96,7 +96,7 @@ export default function (pi: ExtensionAPI) {
     const { factory, source } = await loadFactory(root(), name);
     const runtime = await bridgeRuntime(ctx.modelRegistry);
     const sha = await preflight(runtime, factory, signal);
-    await approve(ctx, `Run factory ${factory.name}?`, [`${factory.description}`, `${factory.model} (${factory.thinking}) in a clone of ${factory.repo} at ${sha.slice(0, 12)}, mode ${factory.mode}: ${factory.tools.join(", ")}.`, `Budget $${factory.limits.maxCostUsd}, ${factory.limits.maxTurns} turns, ${factory.limits.minutes} min.`, ...factory.checks.length ? [`Checks run sandboxed in the clone (no home, no network unless marked): ${factory.checks.map((check) => `${check.command}${check.network ? " [network]" : ""}`).join("; ")}`] : []].join("\n"));
+    await approve(ctx, `Run factory ${factory.name}?`, [`${factory.description}`, `${factory.model} (${factory.thinking}) in a clone of ${factory.repo} at ${sha.slice(0, 12)}, mode ${factory.mode}: ${factory.tools.join(", ")}.`, `Budget $${factory.limits.maxCostUsd}, ${factory.limits.maxTurns} turns, ${factory.limits.minutes} min.`, ...factory.checks.length ? [`Checks run in a Gondolin microVM over the clone (no home, public HTTP(S) only where marked): ${factory.checks.map((check) => `${check.command}${check.network ? " [network]" : ""}`).join("; ")}`] : []].join("\n"));
     const controller = new AbortController();
     const onSignal = () => controller.abort();
     if (signal?.aborted) onSignal(); else signal?.addEventListener("abort", onSignal, { once: true });
