@@ -551,3 +551,81 @@ test("publish: failed checks or no change publish nothing; an open pull request 
     assert.equal(broken.publication!.issueUrl, undefined, "no issue is opened when the branch could not be pushed");
   } finally { gh.restore(); await rm(s.root, { recursive: true, force: true }); }
 });
+
+test("v3 -> v4 migration preserves runs and enabled rows, deduplicates running rows, and enforces runs_one_running", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const dir = await mkdtemp(join(tmpdir(), "fx-mig-"));
+  try {
+    const db = new DatabaseSync(join(dir, "factory.sqlite"));
+    db.exec(`
+      CREATE TABLE runs (id TEXT PRIMARY KEY, factory TEXT NOT NULL, trigger TEXT NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL, ended INTEGER, pid INTEGER NOT NULL, cancel INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL, sha TEXT, model TEXT NOT NULL, turns INTEGER NOT NULL DEFAULT 0, tool_calls INTEGER NOT NULL DEFAULT 0, tool_errors INTEGER NOT NULL DEFAULT 0, setup_attempts INTEGER NOT NULL DEFAULT 0, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0, cost_input REAL NOT NULL DEFAULT 0, cost_output REAL NOT NULL DEFAULT 0, cost_cache_read REAL NOT NULL DEFAULT 0, cost_cache_write REAL NOT NULL DEFAULT 0, inputs TEXT NOT NULL DEFAULT '[]', checks TEXT NOT NULL DEFAULT '[]', report TEXT, patch TEXT, diff_stat TEXT, error TEXT, publish TEXT, issue_url TEXT, pr_url TEXT);
+      CREATE TABLE enabled (factory TEXT PRIMARY KEY, hash TEXT NOT NULL, at INTEGER NOT NULL);
+      INSERT INTO enabled (factory, hash, at) VALUES ('f', 'h1', 100);
+      INSERT INTO runs (id, factory, trigger, status, created, pid, source, model) VALUES ('old-done', 'f', 'manual', 'done', 1, 1, 'S', 'm');
+      INSERT INTO runs (id, factory, trigger, status, created, pid, source, model) VALUES ('run-old', 'f', 'manual', 'running', 2, 1, 'S', 'm');
+      INSERT INTO runs (id, factory, trigger, status, created, pid, source, model) VALUES ('run-new', 'f', 'manual', 'running', 3, 1, 'S', 'm');
+      PRAGMA user_version=3;
+    `);
+    db.close();
+    withStore(dir, (migrated) => {
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 4);
+      const cols = (migrated.prepare("PRAGMA table_info(runs)").all() as { name: string }[]).map((c) => c.name);
+      for (const col of ["phase", "workspace_path", "updated"]) assert.ok(cols.includes(col), `missing ${col}`);
+      assert.deepEqual({ ...(migrated.prepare("SELECT * FROM enabled WHERE factory = 'f'").get() as object) }, { factory: "f", hash: "h1", at: 100 });
+      const byId = new Map((migrated.prepare("SELECT id, status, error FROM runs").all() as any[]).map((r) => [r.id, r]));
+      assert.equal(byId.get("old-done").status, "done");
+      assert.equal(byId.get("run-new").status, "running");
+      assert.equal(byId.get("run-old").status, "interrupted");
+      assert.match(byId.get("run-old").error, /superseded duplicate running row/);
+      assert.throws(() => migrated.prepare("INSERT INTO runs (id, factory, trigger, status, created, pid, source, model) VALUES ('run-dup', 'f', 'manual', 'running', 4, 1, 'S', 'm')").run(), /UNIQUE constraint failed/);
+    });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("checkpoints phase, setup_attempts, workspace_path and updated mid-setup, clears workspace_path in finally, and rejects duplicate active runs", async () => {
+  const s = await setup();
+  try {
+    await writeFile(join(s.repo, ".gitignore"), "deps/\n");
+    s.git("add", "."); s.git("commit", "-qm", "ignore deps");
+    s.faux.setResponses([fauxAssistantMessage("ok")]);
+    const seen: { id: string; phase: string; setupAttempts: number; workspacePath: string | null; updated: number | null; exists: boolean }[] = [];
+    let currentId = "";
+    const fake = fakeSetup([
+      async () => {
+        const stored = row(s.data, currentId);
+        seen.push({ id: currentId, phase: stored.phase, setupAttempts: stored.setup_attempts, workspacePath: stored.workspace_path, updated: stored.updated, exists: Boolean(stored.workspace_path && existsSync(stored.workspace_path)) });
+        return { code: 1, output: "retry me", timedOut: false };
+      },
+      async () => {
+        const stored = row(s.data, currentId);
+        seen.push({ id: currentId, phase: stored.phase, setupAttempts: stored.setup_attempts, workspacePath: stored.workspace_path, updated: stored.updated, exists: Boolean(stored.workspace_path && existsSync(stored.workspace_path)) });
+        // A concurrent run of the same factory while this one is active must be rejected.
+        await assert.rejects(runFactory(s.deps, factoryOf(s.repo), "S", "manual"), new RegExp(`already running \\(${currentId}\\)`));
+        return { code: 0, output: "", timedOut: false };
+      },
+    ]);
+    const outcome = await runFactory({ ...s.deps, setupSandbox: fake.open, onStart: (id) => { currentId = id; } }, factoryOf(s.repo, "\nsetup: [npm ci]"), "S", "manual");
+    assert.equal(outcome.status, "done", outcome.error);
+    assert.deepEqual(seen.map((item) => [item.phase, item.setupAttempts, item.exists]), [["setup", 1, true], ["setup", 2, true]]);
+    assert.ok(seen.every((item) => typeof item.updated === "number" && item.updated > 0));
+    const final = row(s.data, outcome.id);
+    assert.equal(final.workspace_path, null, "workspace_path cleared after temp dir removal");
+    assert.equal(existsSync(seen[0]!.workspacePath!), false);
+    // An existing running row owned by another live PID (parent process) also rejects a new run.
+    withStore(s.data, (db) => db.prepare("INSERT INTO runs (id, factory, trigger, status, created, pid, source, model) VALUES ('other-proc', 'f', 'manual', 'running', 1, ?, 'S', 'faux/m')").run(process.ppid));
+    await assert.rejects(runFactory(s.deps, factoryOf(s.repo), "S", "manual"), /already running \(other-proc\)/);
+  } finally { await rm(s.root, { recursive: true, force: true }); }
+});
+
+test("runSetup stops early when setupMinutes deadline is already exhausted instead of launching with timeoutMs: 1", async () => {
+  const s = await setup();
+  try {
+    let calls = 0;
+    const fake = fakeSetup([async () => { calls++; return { code: 0, output: "", timedOut: false }; }]);
+    const factory = factoryOf(s.repo, "\nsetup: [npm ci]");
+    const outcome = await runFactory({ ...s.deps, setupSandbox: fake.open }, { ...factory, limits: { ...factory.limits, setupMinutes: 0 } }, "S", "manual");
+    assert.equal(outcome.status, "error");
+    assert.match(outcome.error!, /setup timed out before npm ci/);
+    assert.equal(calls, 0);
+  } finally { await rm(s.root, { recursive: true, force: true }); }
+});

@@ -36,12 +36,36 @@ export type RunDeps = {
   pollMs?: number;
   /** Opens the sandbox one setup attempt runs in: a fresh networked microVM by default, a fake in tests. */
   setupSandbox?: (ws: Workspace) => SetupBox;
+  /** Checks whether a running row from this process is still live; defaults to the active runs started via runFactory. */
+  isLive?: (id: string) => boolean;
 };
+
+const activeRuns: Set<string> = ((globalThis as any)[Symbol.for("pi-factory.active")] ??= new Set());
+export const isRunLive = (id: string) => activeRuns.has(id);
 
 const MAX_REPORT = 20_000, MAX_PATCH = 1024 * 1024, MAX_INPUT = 64 * 1024;
 export const hashOf = (source: string) => createHash("sha256").update(source).digest("hex");
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const clip = (value: string, max: number) => value.length > max ? `${value.slice(0, max - 1)}…` : value;
+
+function checkpointRun(dataDir: string, id: string, fields: { phase?: string; setupAttempts?: number; workspacePath?: string | null; sha?: string }) {
+  const sets = ["updated = ?"], values: (string | number | null)[] = [Date.now()];
+  if (fields.phase !== undefined) { sets.push("phase = ?"); values.push(fields.phase); }
+  if (fields.setupAttempts !== undefined) { sets.push("setup_attempts = ?"); values.push(fields.setupAttempts); }
+  if (fields.workspacePath !== undefined) { sets.push("workspace_path = ?"); values.push(fields.workspacePath); }
+  if (fields.sha !== undefined) { sets.push("sha = ?"); values.push(fields.sha); }
+  values.push(id);
+  withStore(dataDir, (db) => db.prepare(`UPDATE runs SET ${sets.join(", ")} WHERE id = ?`).run(...values));
+}
+
+function reapRunsInDb(db: Parameters<Parameters<typeof withStore>[1]>[0], live: (id: string) => boolean) {
+  const now = Date.now();
+  for (const row of rows<{ id: string; pid: number }>(db.prepare("SELECT id, pid FROM runs WHERE status = 'running'").all())) {
+    let alive = row.pid === process.pid ? live(row.id) : true;
+    if (row.pid !== process.pid) try { process.kill(row.pid, 0); } catch (error: any) { alive = error.code === "EPERM"; }
+    if (!alive) db.prepare("UPDATE runs SET status = 'interrupted', ended = ?, updated = ?, error = 'the process running it ended' WHERE id = ?").run(now, now, row.id);
+  }
+}
 
 
 
@@ -69,13 +93,7 @@ export async function preflight(runtime: ModelRuntime, factory: Factory, signal?
 
 /** Marks runs whose process is gone as interrupted. */
 export function reapRuns(dataDir: string, live: (id: string) => boolean) {
-  withStore(dataDir, (db) => {
-    for (const row of rows<{ id: string; pid: number }>(db.prepare("SELECT id, pid FROM runs WHERE status = 'running'").all())) {
-      let alive = row.pid === process.pid ? live(row.id) : true;
-      if (row.pid !== process.pid) try { process.kill(row.pid, 0); } catch (error: any) { alive = error.code === "EPERM"; }
-      if (!alive) db.prepare("UPDATE runs SET status = 'interrupted', ended = ?, error = 'the process running it ended' WHERE id = ?").run(Date.now(), row.id);
-    }
-  });
+  withStore(dataDir, (db) => reapRunsInDb(db, live));
 }
 
 /**
@@ -143,8 +161,10 @@ async function runSetup(factory: Factory, ws: Workspace, open: (ws: Workspace) =
     let failure: string | undefined;
     try {
       for (const command of factory.setup) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) { failure = `setup timed out before ${command}`; break; }
         attempt(n, command);
-        const result = await box.run(command, { signal, timeoutMs: Math.max(1, deadline - Date.now()) });
+        const result = await box.run(command, { signal, timeoutMs: remaining });
         if (result.code !== 0 || result.timedOut) { failure = `${command} exited ${result.code}${result.timedOut ? " (timed out)" : ""}: ${result.output.slice(-1000)}`; break; }
       }
     } catch (cause) {
@@ -193,7 +213,25 @@ function checkTool(factory: Factory, boxes: Boxes): ToolDefinition<any, any> {
 export async function runFactory(deps: RunDeps, factory: Factory, source: string, trigger: "manual" | "unattended", signal?: AbortSignal): Promise<Outcome> {
   const id = `${factory.name}-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 12)}-${crypto.randomUUID().slice(0, 6)}`;
   const started = Date.now();
-  withStore(deps.dataDir, (db) => db.prepare("INSERT INTO runs (id, factory, trigger, status, created, pid, source, model) VALUES (?, ?, ?, 'running', ?, ?, ?, ?)").run(id, factory.name, trigger, started, process.pid, source, factory.model));
+  const isLive = deps.isLive ?? isRunLive;
+  withStore(deps.dataDir, (db) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      reapRunsInDb(db, isLive);
+      const running = db.prepare("SELECT id FROM runs WHERE factory = ? AND status = 'running'").get(factory.name) as { id: string } | undefined;
+      if (running) throw new Error(`factory ${factory.name} is already running (${running.id})`);
+      db.prepare("INSERT INTO runs (id, factory, trigger, status, created, updated, pid, source, model, phase) VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, 'preflight')").run(id, factory.name, trigger, started, started, process.pid, source, factory.model);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      if (error instanceof Error && /UNIQUE constraint failed/.test(error.message)) {
+        const running = db.prepare("SELECT id FROM runs WHERE factory = ? AND status = 'running'").get(factory.name) as { id: string } | undefined;
+        throw new Error(`factory ${factory.name} is already running${running ? ` (${running.id})` : ""}`);
+      }
+      throw error;
+    }
+  });
+  activeRuns.add(id);
   deps.onStart?.(id);
   const controller = new AbortController();
   const onSignal = () => controller.abort();
@@ -201,31 +239,39 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
   const poll = setInterval(() => {
     try { if (withStore(deps.dataDir, (db) => (db.prepare("SELECT cancel FROM runs WHERE id = ?").get(id) as { cancel: number } | undefined)?.cancel)) controller.abort(); } catch {}
   }, deps.pollMs ?? 1000);
+  poll.unref?.();
   const checks: CheckResult[] = [];
   let inputs: InputResult[] = [], publication: Publication | undefined;
   let status: RunStatus | undefined, stop: RunStatus | undefined, error: string | undefined, report: string | undefined, patch: string | undefined, diffStat: string | undefined, sha: string | undefined;
   let turns = 0, toolCalls = 0, toolErrors = 0, setupAttempts = 0, usage = zeroUsage();
-  const workspace = await mkdtemp(join(deps.workRoot ?? tmpdir(), "pi-factory-"));
-  const agentDir = await mkdtemp(join(deps.workRoot ?? tmpdir(), "pi-factory-agent-"));
+  let workspace: string | undefined, agentDir: string | undefined, workspaceRemoved = true;
   let boxes: Boxes | undefined;
   try {
+    workspace = await mkdtemp(join(deps.workRoot ?? tmpdir(), "pi-factory-"));
+    agentDir = await mkdtemp(join(deps.workRoot ?? tmpdir(), "pi-factory-agent-"));
+    workspaceRemoved = false;
+    checkpointRun(deps.dataDir, id, { phase: "preflight", workspacePath: workspace });
     sha = await preflight(deps.runtime, factory, controller.signal);
     const model = runtimeModel(deps.runtime, factory.model)!;
-    withStore(deps.dataDir, (db) => db.prepare("UPDATE runs SET sha = ? WHERE id = ?").run(sha!, id));
+    checkpointRun(deps.dataDir, id, { phase: "inputs", sha });
     deps.onProgress?.(`${id}: cloning ${factory.repo} at ${sha.slice(0, 12)}`);
     inputs = await runInputs(factory, controller.signal, (line) => deps.onProgress?.(`${id}: ${line}`)).catch((cause) => { inputs = cause.results ?? []; throw cause; });
+    checkpointRun(deps.dataDir, id, { phase: "clone" });
     const ws = await cloneWorkspace(factory.repo, sha, workspace, controller.signal);
     const clone = ws.work;
     if (factory.setup.length) {
+      checkpointRun(deps.dataDir, id, { phase: "setup", setupAttempts: 0 });
       // Setup runs before the agent exists, on the resolved commit, with public HTTP(S) to install dependencies, as pi-evals' bench does.
       await runSetup(factory, ws, deps.setupSandbox ?? ((ws) => new Sandbox(ws, { network: true })), controller.signal, (n, command) => {
         setupAttempts = n;
+        checkpointRun(deps.dataDir, id, { phase: "setup", setupAttempts: n });
         deps.onProgress?.(`${id}: setup attempt ${n}/${SETUP_ATTEMPTS}: ${command}`);
       });
       // The patch is the agent's change against the commit: setup may only add what the repository ignores (node_modules).
       const dirty = (await git(workspace, workspaceGit(ws, ["status", "--porcelain", "--untracked-files=all"]), controller.signal)).trim();
       if (dirty) throw new Error(`setup changed files the repository tracks or does not ignore, which would end up in the patch: ${dirty.split("\n").slice(0, 5).join(", ")}`);
     }
+    checkpointRun(deps.dataDir, id, { phase: "agent" });
     const made = boxes = { offline: new Sandbox(ws, { network: false }), online: new Sandbox(ws, { network: true }) };
     const custom = factory.tools.map((name) => FILE_TOOLS.includes(name) ? confinedTool(name, made.offline) : checkTool(factory, made));
     const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: true, maxRetries: 2 }, cacheWarming: "off" } as Parameters<typeof SettingsManager.inMemory>[0]);
@@ -238,6 +284,7 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
       const onAbort = () => halt("cancelled");
       if (controller.signal.aborted) onAbort(); else controller.signal.addEventListener("abort", onAbort, { once: true });
       const timer = setTimeout(() => halt("timeout"), factory.limits.minutes * 60_000);
+      timer.unref?.();
       const unsubscribe = session.subscribe((event: any) => {
         if (event.type === "message_end" && event.message.role === "assistant") {
           turns++;
@@ -256,6 +303,7 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
       if (usage.totalTokens || usage.cost.total) deps.report?.(model.provider, model.id, usage);
     } finally { session.dispose(); }
     if (stop !== "cancelled") {
+      if (factory.checks.length) checkpointRun(deps.dataDir, id, { phase: "checks" });
       for (const check of factory.checks) {
         deps.onProgress?.(`${id}: check ${check.name}`);
         const skips = skipCounter();
@@ -274,6 +322,7 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
     }
     status = stop ?? (error ? "error" : "done");
     if (factory.publish) {
+      checkpointRun(deps.dataDir, id, { phase: "publish" });
       const failed = checks.filter((check) => check.code !== 0 || check.timedOut).map((check) => check.name);
       publication = status !== "done" ? { state: "skipped", detail: `the run ended ${status}` }
         : !patch ? { state: "skipped", detail: "no change to publish" }
@@ -288,9 +337,15 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
     clearInterval(poll);
     signal?.removeEventListener("abort", onSignal);
     if (boxes) await Promise.allSettled([boxes.offline.close(), boxes.online.close()]);
-    await Promise.allSettled([rm(workspace, { recursive: true, force: true }), rm(agentDir, { recursive: true, force: true })]);
+    const removals = await Promise.allSettled([
+      workspace ? rm(workspace, { recursive: true, force: true }) : Promise.resolve(),
+      agentDir ? rm(agentDir, { recursive: true, force: true }) : Promise.resolve(),
+    ]);
+    workspaceRemoved = removals[0]!.status === "fulfilled";
+    activeRuns.delete(id);
   }
-  withStore(deps.dataDir, (db) => db.prepare("UPDATE runs SET status = ?, ended = ?, turns = ?, tool_calls = ?, tool_errors = ?, setup_attempts = ?, input = ?, output = ?, cache_read = ?, cache_write = ?, cost = ?, cost_input = ?, cost_output = ?, cost_cache_read = ?, cost_cache_write = ?, inputs = ?, checks = ?, report = ?, patch = ?, diff_stat = ?, error = ?, publish = ?, issue_url = ?, pr_url = ? WHERE id = ?")
-    .run(status!, Date.now(), turns, toolCalls, toolErrors, setupAttempts, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, usage.cost.total, usage.cost.input, usage.cost.output, usage.cost.cacheRead, usage.cost.cacheWrite, JSON.stringify(inputs), JSON.stringify(checks), report ?? null, patch ?? null, diffStat ?? null, error ?? null, publication ? `${publication.state}: ${publication.detail}` : null, publication?.issueUrl ?? null, publication?.prUrl ?? null, id));
+  const now = Date.now();
+  withStore(deps.dataDir, (db) => db.prepare("UPDATE runs SET status = ?, ended = ?, updated = ?, workspace_path = ?, turns = ?, tool_calls = ?, tool_errors = ?, setup_attempts = ?, input = ?, output = ?, cache_read = ?, cache_write = ?, cost = ?, cost_input = ?, cost_output = ?, cost_cache_read = ?, cost_cache_write = ?, inputs = ?, checks = ?, report = ?, patch = ?, diff_stat = ?, error = ?, publish = ?, issue_url = ?, pr_url = ? WHERE id = ?")
+    .run(status!, now, now, workspaceRemoved ? null : (workspace ?? null), turns, toolCalls, toolErrors, setupAttempts, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, usage.cost.total, usage.cost.input, usage.cost.output, usage.cost.cacheRead, usage.cost.cacheWrite, JSON.stringify(inputs), JSON.stringify(checks), report ?? null, patch ?? null, diffStat ?? null, error ?? null, publication ? `${publication.state}: ${publication.detail}` : null, publication?.issueUrl ?? null, publication?.prUrl ?? null, id));
   return { id, status: status!, costUsd: usage.cost.total, setupAttempts, checks, ...(report ? { report } : {}), ...(diffStat ? { diffStat } : {}), ...(error ? { error } : {}), ...(publication ? { publication } : {}) };
 }
