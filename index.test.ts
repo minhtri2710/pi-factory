@@ -9,6 +9,9 @@ import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import extension from "./index.ts";
 import { withStore } from "./store.ts";
 
+/** Boots a Gondolin microVM, which cannot nest: skipped only inside the sandbox's guest, marked by the variable only it sets. */
+const vm = { skip: process.env.PI_SANDBOX_GUEST === "1" && "boots a Gondolin microVM, which cannot nest inside the sandbox guest; runs on the host" };
+
 /** The extension against a temporary agent dir holding one factory over a fresh repository, with a priced faux model. */
 async function load(options: { hasUI: boolean; confirm?: boolean; fields?: string }) {
   const agentDir = await mkdtemp(join(tmpdir(), "fx-ext-"));
@@ -101,5 +104,25 @@ test("cancel marks a running run of any process; /factory reports usage errors a
     assert.match(e.notes[0]!, /^Usage: \/factory/);
     assert.match(e.notes[1]!, /no factory nope/);
     assert.match(e.notes[2]!, /^audit · observe/);
+  } finally { await e.done(); }
+});
+
+test("the run and enable prompts name the host inputs, the networked setup and the repository a run may open an issue and pull request on; run shows what was published", vm, async () => {
+  const fields = "\nunattended: true\ninputs: [{ name: tools, argv: [/bin/echo, calls 3] }]\nsetup: [npm ci]\npublish: { repo: o/r }";
+  const e = await load({ hasUI: true, confirm: false, fields });
+  try {
+    await writeFile(join(e.agentDir, "factories", "audit", "FACTORY.md"), (await import("node:fs")).readFileSync(join(e.agentDir, "factories", "audit", "FACTORY.md"), "utf8").replace("mode: observe", "mode: propose\nchecks: [{ name: t, command: 'true' }]"));
+    await assert.rejects(e.call("factory_run", { name: "audit" }), /declined/);
+    await assert.rejects(e.call("factory_control", { action: "enable", id: "audit" }), /declined/);
+    for (const prompt of e.confirms) {
+      assert.match(prompt, /runs on this host \(not sandboxed, your environment\)[^\n]*put in the public issue: \/bin\/echo calls 3/);
+      assert.match(prompt, /Setup in a microVM over the clone with public HTTP\(S\), before the agent, all commands within 20 min per attempt, at most 3 attempts each in a fresh microVM \(up to 60 min\): npm ci/);
+      assert.match(prompt, /may open an issue and a pull request on o\/r \(branch factory\/<run id> into main\) with gh; at most one open pull request per factory; it never pushes to main or merges\./);
+    }
+    assert.equal(e.confirms.length, 2);
+    assert.equal(e.faux.state.callCount, 0);
+    withStore(join(e.agentDir, "factories"), (db) => db.prepare("INSERT INTO runs (id, factory, trigger, status, created, pid, source, model, inputs, publish, issue_url, pr_url) VALUES ('r1', 'audit', 'manual', 'done', 0, 1, 'S', 'faux/m', '[{\"name\":\"tools\",\"code\":0}]', 'published: issue x, pull request y', 'https://github.com/o/r/issues/7', 'https://github.com/o/r/pull/8')").run());
+    assert.match(await e.call("factory_read", { view: "run", id: "r1" }), /inputs: ok tools\npublish: published: issue x, pull request y\nissue: https:\/\/github\.com\/o\/r\/issues\/7\npull request: https:\/\/github\.com\/o\/r\/pull\/8/);
+    assert.match(await e.call("factory_read", { view: "runs" }), /^r1 · manual · done · .* · https:\/\/github\.com\/o\/r\/pull\/8$/);
   } finally { await e.done(); }
 });

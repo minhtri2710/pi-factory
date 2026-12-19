@@ -3,11 +3,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 /**
- * The factory database: each run with the definition it ran (its FACTORY.md as read at the start), its outcome and
- * report; and per factory whether unattended runs are enabled, pinned to the definition's hash when enabled.
+ * The factory database: each run with the definition it ran (its FACTORY.md as read at the start), the output of its
+ * host inputs, how many setup attempts it made, its outcome and report, and what was published from it; and per factory whether unattended runs are
+ * enabled, pinned to the definition's hash when enabled. A database of another version is dropped and recreated.
  */
+const VERSION = 3;
 const SCHEMA = `
-CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, factory TEXT NOT NULL, trigger TEXT NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL, ended INTEGER, pid INTEGER NOT NULL, cancel INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL, sha TEXT, model TEXT NOT NULL, turns INTEGER NOT NULL DEFAULT 0, tool_calls INTEGER NOT NULL DEFAULT 0, tool_errors INTEGER NOT NULL DEFAULT 0, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0, cost_input REAL NOT NULL DEFAULT 0, cost_output REAL NOT NULL DEFAULT 0, cost_cache_read REAL NOT NULL DEFAULT 0, cost_cache_write REAL NOT NULL DEFAULT 0, checks TEXT NOT NULL DEFAULT '[]', report TEXT, patch TEXT, diff_stat TEXT, error TEXT);
+CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, factory TEXT NOT NULL, trigger TEXT NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL, ended INTEGER, pid INTEGER NOT NULL, cancel INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL, sha TEXT, model TEXT NOT NULL, turns INTEGER NOT NULL DEFAULT 0, tool_calls INTEGER NOT NULL DEFAULT 0, tool_errors INTEGER NOT NULL DEFAULT 0, setup_attempts INTEGER NOT NULL DEFAULT 0, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0, cost_input REAL NOT NULL DEFAULT 0, cost_output REAL NOT NULL DEFAULT 0, cost_cache_read REAL NOT NULL DEFAULT 0, cost_cache_write REAL NOT NULL DEFAULT 0, inputs TEXT NOT NULL DEFAULT '[]', checks TEXT NOT NULL DEFAULT '[]', report TEXT, patch TEXT, diff_stat TEXT, error TEXT, publish TEXT, issue_url TEXT, pr_url TEXT);
 CREATE INDEX IF NOT EXISTS runs_factory ON runs(factory, created);
 CREATE TABLE IF NOT EXISTS enabled (factory TEXT PRIMARY KEY, hash TEXT NOT NULL, at INTEGER NOT NULL);
 `;
@@ -17,6 +19,13 @@ export function withStore<T>(dir: string, fn: (db: DatabaseSync) => T): T {
   const db = new DatabaseSync(join(dir, "factory.sqlite"));
   try {
     db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;");
+    if (db.prepare("PRAGMA user_version").get()?.user_version !== VERSION) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        if (db.prepare("PRAGMA user_version").get()?.user_version !== VERSION) db.exec(`DROP TABLE IF EXISTS runs; DROP TABLE IF EXISTS enabled; PRAGMA user_version=${VERSION};`);
+        db.exec("COMMIT");
+      } catch (error) { db.exec("ROLLBACK"); throw error; }
+    }
     db.exec(SCHEMA);
     return fn(db);
   } finally { db.close(); }

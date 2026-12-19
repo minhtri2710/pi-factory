@@ -2,9 +2,29 @@
 
 Global Pi factories: FACTORY.md definitions run by hand or unattended in an isolated clone, with a fail-closed capability set.
 
+## Inputs, setup and publish
+
+```yaml
+inputs:            # host programs run before the model; argv, no shell, absolute program path
+  - name: tools
+    argv: [/usr/bin/env, node, /path/to/pi-evals/tools-report.ts, --period, 7d, --tools, a,b]
+setup: [npm install --legacy-peer-deps]   # in a microVM over the clone, with public HTTP(S), before the agent
+publish:           # mode propose only
+  repo: owner/name
+  base: main                     # default main; never a factory/ branch
+  labels: []                     # extra labels
+  sensitivePaths: [src/guard]    # a change touching these gets the security-sensitive label
+```
+
+- `inputs` run on this host, in your environment and not sandboxed, one by one in the system temp directory, each within `limits.checkMinutes` and at most 64 KB of stdout; a non-zero exit stops the run before the model is called. Their output is appended to the prompt in fences no line of it can close, under a heading that marks it as untrusted data, and kept with the run. The agent still has no shell or network: only the harness runs inputs, and only those the definition declares. With `publish` the output also goes into the public issue, so declare only programs whose output is fit for it (pi-evals-tools prints numbers and names only).
+- `setup` runs in its own networked microVM over the clone at the resolved commit, the way pi-evals' bench runs a task's setup. `limits.setupMinutes` (default 20, at most 60) bounds one attempt: the whole command list. A failed attempt (non-zero exit, timeout or VM error) closes its microVM, removes the files the repository ignores (what setup installed) and the scratch HOME, and runs the whole list again in a fresh microVM, at most 3 attempts, so a run's setup takes at most 3 × `setupMinutes`. Gondolin's guest network can stall under sandboxfs writes and never recovers in that VM, so retrying inside it does not help; the retry goes once Gondolin no longer stalls. A cancel stops setup at once without another attempt. When every attempt fails the run stops before the model with each attempt's exit, timeout and output tail; the run records how many attempts it made (`factory_read` view `run`). Afterwards the clone must be clean apart from ignored files (node_modules), or the run stops, so the patch holds only the agent's change. The checks then run offline over what setup installed.
+- `publish`: after a run that ended `done` with a change and every check passing (not timed out), this host, never the agent, offers it with the authenticated `gh` CLI. If a pull request labelled `pi-factory:<name>` is open, nothing is published and the run records "pending review". Otherwise the host ensures the labels (`pi-factory`, `pi-factory:<name>`, `security-sensitive` when the change touches a sensitive path, plus `labels`), commits the change on the resolved commit in the run's clone, pushes only branch `factory/<run id>` to `https://github.com/<repo>.git` with gh's credentials, opens an issue (the inputs as signal, the model's report marked untrusted, run id, cost), then a pull request into `base` whose body starts `Fixes #<issue>` with the checks, diffstat and cost. A check whose output is node --test's (spec or TAP reporter) is read for skipped tests while it runs: when any check skipped tests, the pull request lists each skipped test with its reason under "Skipped in the sandbox" and both get the label `needs-local-tests`. The guest runs as root and cannot boot a nested microVM, so tests of permission refusals and tests that boot Gondolin skip there (see pi-durable-shared's sandbox); run them on a host before merging. The count comes from the check's own output, which the patch can change, so review changes to test scripts as such. It never pushes to the base and never merges. A change under `.github/` is never pushed (a pushed branch runs its workflows with the repository's secrets before review). Any `gh` or `git` failure stops publishing there; the run keeps its patch and records why, with whatever URLs exist. `factory_read` view `run` shows inputs, the publish state, and the issue and pull request URLs.
+- The run and enable prompts list the inputs' command lines, the setup commands, and that the run may open an issue and a pull request on the repository. Unattended runs stay pinned to the definition's hash, so any edit of these fields needs enabling again.
+- The run database is recreated when its schema changes (dev data, no migration).
+
 ## Sandbox
 
-Checks (the `run_check` tool and the checks after a run) run in Gondolin microVMs (sandbox.ts in `@minhtri2710/pi-durable-shared`) that see only the run's clone (writable, its git metadata read-only) and a per-run scratch directory holding HOME and TMPDIR, none of your home, environment or the host's loopback. A check gets public HTTP(S) only when it sets `network: true`, in a VM of its own; the others share an offline VM. Gondolin needs macOS on Apple silicon (krun) and builds a guest image with git into `~/.cache/pi-durable-shared/gondolin` on first use, fetched from the Alpine mirror. Where a VM cannot start, a factory with checks is refused before it runs; one without checks needs no VM.
+Checks (the `run_check` tool and the checks after a run) run in Gondolin microVMs (sandbox.ts in `@minhtri2710/pi-durable-shared`) that see only the run's clone (writable, its git metadata read-only) and a per-run scratch directory holding HOME (TMPDIR is the VM's own tmpfs), none of your home, environment or the host's loopback. A check gets public HTTP(S) only when it sets `network: true`, in a VM of its own; the others share an offline VM. Gondolin needs macOS on Apple silicon (krun) and builds a guest image with git into `~/.cache/pi-durable-shared/gondolin` on first use, fetched from the Alpine mirror. Where a VM cannot start, a factory with checks is refused before it runs; one without checks needs no VM.
 
 ## Budget
 
