@@ -347,6 +347,62 @@ test("skipped tests are counted from node --test output in either reporter, howe
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test("skipCounter detects skipped tests from pytest, vitest, jest, and go test outputs", () => {
+  const count = (text: string) => {
+    const skips = skipCounter();
+    for (const byte of Buffer.from(text)) skips.push(Buffer.from([byte]));
+    return skips.done();
+  };
+
+  assert.deepEqual(count([
+    "tests/test_a.py::test_ok PASSED [ 33%]",
+    "tests/test_a.py::test_skip_one SKIPPED (needs GPU) [ 66%]",
+    "tests/test_a.py::test_skip_two SKIPPED [100%]",
+    "SKIPPED [1] tests/test_a.py:12: needs GPU",
+    "SKIPPED [1] tests/test_a.py:18: optional dep",
+    "=== 1 passed, 2 skipped in 0.42s ===",
+  ].join("\n")), {
+    skipped: 2,
+    skippedTests: ["tests/test_a.py::test_skip_one (needs GPU)", "tests/test_a.py::test_skip_two"],
+  });
+
+  assert.deepEqual(count([
+    "SKIPPED [1] tests/test_b.py:9: no network",
+    "=== 3 passed, 1 skipped in 0.10s ===",
+  ].join("\n")), {
+    skipped: 1,
+    skippedTests: ["tests/test_b.py:9 (no network)"],
+  });
+
+  assert.deepEqual(count([
+    " ↓ src/a.test.ts (2 tests | 1 skipped)",
+    " ↓ suite > skipped case (0ms)",
+    " Tests  1 passed | 2 skipped (3)",
+  ].join("\n")), {
+    skipped: 2,
+    skippedTests: ["suite > skipped case"],
+  });
+
+  assert.deepEqual(count([
+    "    ○ skipped legacy path",
+    "    ○ bare skipped case",
+    "Tests:       2 skipped, 4 passed, 6 total",
+  ].join("\n")), {
+    skipped: 2,
+    skippedTests: ["legacy path", "bare skipped case"],
+  });
+
+  assert.deepEqual(count([
+    "=== RUN   TestAlpha",
+    "--- SKIP: TestAlpha (0.00s)",
+    "    --- SKIP: TestSuite/SubCase (0.01s)",
+    "PASS",
+  ].join("\n")), {
+    skipped: 2,
+    skippedTests: ["TestAlpha", "TestSuite/SubCase"],
+  });
+});
+
 /**
  * A fake gh on PATH that logs each call and answers from files: no open pull request unless pr-open holds a URL; issue
  * and pull request URLs in the repository o/r. A bare local repository stands in for GitHub's remote.

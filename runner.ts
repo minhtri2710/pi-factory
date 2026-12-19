@@ -120,23 +120,44 @@ export function promptWithInputs(factory: Factory, inputs: InputResult[]) {
 }
 
 /**
- * Reads node --test output as it streams (spec or TAP reporter) for skipped tests: the sum of its "skipped N" totals and
- * the name and reason of each skipped test, at most 100. A check's output tail is too short to hold them all.
+ * Reads test output as it streams (node --test spec/TAP, pytest, vitest/jest, and go test) for skipped tests: the sum of
+ * skipped summary totals and the name and reason of each skipped test, at most 100. A check's output tail is too short
+ * to hold them all.
  */
 export function skipCounter() {
   const decoder = new TextDecoder();
   let partial = "", total = 0;
   const tests: string[] = [];
+  const pytestShort: string[] = [];
+  let sawPytestVerbose = false;
+  const addTest = (list: string[], entry: string) => { if (list.length < 100) list.push(entry); };
   const line = (raw: string) => {
     const text = raw.replace(/\u001b\[[0-9;]*m/g, "").trimEnd();
-    const sum = text.match(/^(?:ℹ|#) skipped (\d+)$/);
+    const sum = text.match(/^(?:ℹ|#) skipped (\d+)$/)
+      ?? text.match(/^=*.*\b(\d+)\s+skipped\b.*\bin\s+\d+(?:\.\d+)?s\s*=*$/i)
+      ?? text.match(/^\s*Tests:?\s+.*\b(\d+)\s+skipped\b/i);
     if (sum) { total += Number(sum[1]); return; }
-    const found = text.match(/^\s*﹣ (.+?) \(\d+(?:\.\d+)?m?s\)(?: # (.*))?$/) ?? text.match(/^\s*ok \d+ - (.+?) # SKIP\b ?(.*)$/i);
-    if (found && tests.length < 100) tests.push(found[2] && found[2] !== "SKIP" ? `${found[1]} (${found[2]})` : found[1]!);
+    const node = text.match(/^\s*﹣ (.+?) \(\d+(?:\.\d+)?m?s\)(?: # (.*))?$/) ?? text.match(/^\s*ok \d+ - (.+?) # SKIP\b ?(.*)$/i);
+    if (node) { addTest(tests, node[2] && node[2] !== "SKIP" ? `${node[1]} (${node[2]})` : node[1]!); return; }
+    const pytestVerbose = text.match(/^\s*(\S+::\S+)\s+SKIPPED(?:\s+\((.+?)\))?(?:\s+\[\s*\d+%\])?\s*$/);
+    if (pytestVerbose) { sawPytestVerbose = true; addTest(tests, pytestVerbose[2] ? `${pytestVerbose[1]} (${pytestVerbose[2]})` : pytestVerbose[1]!); return; }
+    const pytestSummary = text.match(/^SKIPPED \[\d+\]\s+(\S+:\d+)(?::\s+(.*))?$/);
+    if (pytestSummary) { addTest(pytestShort, pytestSummary[2] ? `${pytestSummary[1]} (${pytestSummary[2]})` : pytestSummary[1]!); return; }
+    const goSkip = text.match(/^\s*--- SKIP:\s+(\S+)(?:\s+\([\d.]+s\))?\s*$/);
+    if (goSkip) { addTest(tests, goSkip[1]!); return; }
+    if (!/\(\d+\s+tests?\b/i.test(text)) {
+      const jsSkip = text.match(/^\s*[↓○]\s+(?:skipped\s+)?(.+?)(?:\s+\(\d+(?:\.\d+)?m?s\))?(?:\s+\[skipped\])?\s*$/i);
+      if (jsSkip) addTest(tests, jsSkip[1]!);
+    }
   };
   return {
     push(chunk: Buffer) { const lines = (partial + decoder.decode(chunk, { stream: true })).split("\n"); partial = lines.pop()!; lines.forEach(line); },
-    done() { line(partial + decoder.decode()); partial = ""; return { skipped: Math.max(total, tests.length), skippedTests: tests }; },
+    done() {
+      line(partial + decoder.decode());
+      partial = "";
+      if (!sawPytestVerbose) for (const item of pytestShort) addTest(tests, item);
+      return { skipped: Math.max(total, tests.length), skippedTests: tests };
+    },
   };
 }
 
