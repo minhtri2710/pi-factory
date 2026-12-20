@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -55,7 +56,7 @@ const ControlSchema = Type.Object({
 
 export default function (pi: ExtensionAPI) {
   const spend = (provider: string, model: string, usage: any) => { try { pi.appendUsage({ kind: "factory", provider, model, usage }); } catch {} };
-  const reap = () => reapRuns(dataDir(), (id) => live.has(id));
+  const reap = () => reapRuns(dataDir(), tmpdir(), (id) => live.has(id));
 
   async function read(params: { view: string; id?: string; limit?: number }) {
     reap();

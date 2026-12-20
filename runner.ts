@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
+import { lstatSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Api, Model, Usage } from "@earendil-works/pi-ai";
 import { createAgentSession, createBashToolDefinition, createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition, createExtensionRuntime, type ModelRuntime, SessionManager, SettingsManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -61,12 +62,39 @@ function checkpointRun(dataDir: string, id: string, fields: { phase?: string; se
   withStore(dataDir, (db) => db.prepare(`UPDATE runs SET ${sets.join(", ")} WHERE id = ?`).run(...values));
 }
 
-function reapRunsInDb(db: Parameters<Parameters<typeof withStore>[1]>[0], live: (id: string) => boolean) {
-  const now = Date.now();
-  for (const row of rows<{ id: string; pid: number }>(db.prepare("SELECT id, pid FROM runs WHERE status = 'running'").all())) {
+type Reaped = { id: string; workspace: string };
+
+/** Marks runs whose process is gone as interrupted; returns those that left a workspace. */
+function reapRunsInDb(db: Parameters<Parameters<typeof withStore>[1]>[0], live: (id: string) => boolean): Reaped[] {
+  const now = Date.now(), reaped: Reaped[] = [];
+  for (const row of rows<{ id: string; pid: number; workspace_path: string | null }>(db.prepare("SELECT id, pid, workspace_path FROM runs WHERE status = 'running'").all())) {
     let alive = row.pid === process.pid ? live(row.id) : true;
     if (row.pid !== process.pid) try { process.kill(row.pid, 0); } catch (error: any) { alive = error.code === "EPERM"; }
-    if (!alive) db.prepare("UPDATE runs SET status = 'interrupted', ended = ?, updated = ?, error = 'the process running it ended' WHERE id = ?").run(now, now, row.id);
+    if (alive) continue;
+    db.prepare("UPDATE runs SET status = 'interrupted', ended = ?, updated = ?, error = 'the process running it ended' WHERE id = ?").run(now, now, row.id);
+    if (row.workspace_path) reaped.push({ id: row.id, workspace: row.workspace_path });
+  }
+  return reaped;
+}
+
+/**
+ * Removes the workspaces interrupted runs left, after the reap committed. Only a run's own: a pi-factory-* directory
+ * directly in the work root, not a symlink. Any other path is kept and named in the run's error, never removed.
+ */
+function removeReaped(dataDir: string, workRoot: string, reaped: Reaped[]) {
+  for (const { id, workspace } of reaped) {
+    const path = resolve(workspace);
+    let problem: string | undefined;
+    if (dirname(path) !== resolve(workRoot) || !basename(path).startsWith("pi-factory-")) problem = `not a pi-factory-* directory in ${resolve(workRoot)}`;
+    else {
+      try {
+        if (lstatSync(path).isDirectory()) rmSync(path, { recursive: true, force: true });
+        else problem = "not a directory";
+      } catch (error: any) { if (error.code !== "ENOENT") problem = message(error); }
+    }
+    withStore(dataDir, (db) => problem
+      ? db.prepare("UPDATE runs SET error = error || ? WHERE id = ?").run(`; its workspace ${workspace} was left in place: ${problem}`, id)
+      : db.prepare("UPDATE runs SET workspace_path = NULL WHERE id = ?").run(id));
   }
 }
 
@@ -94,9 +122,9 @@ export async function preflight(runtime: ModelRuntime, factory: Factory, signal?
   return sha;
 }
 
-/** Marks runs whose process is gone as interrupted. */
-export function reapRuns(dataDir: string, live: (id: string) => boolean) {
-  withStore(dataDir, (db) => reapRunsInDb(db, live));
+/** Marks runs whose process is gone as interrupted and removes the workspaces they left in `workRoot`. */
+export function reapRuns(dataDir: string, workRoot: string, live: (id: string) => boolean) {
+  removeReaped(dataDir, workRoot, withStore(dataDir, (db) => reapRunsInDb(db, live)));
 }
 
 /**
@@ -244,15 +272,16 @@ function checkTool(factory: Factory, boxes: Boxes): ToolDefinition<any, any> {
 export async function runFactory(deps: RunDeps, factory: Factory, source: string, trigger: "manual" | "unattended", signal?: AbortSignal): Promise<Outcome> {
   const id = `${factory.name}-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 12)}-${crypto.randomUUID().slice(0, 6)}`;
   const started = Date.now();
-  const isLive = deps.isLive ?? isRunLive;
-  withStore(deps.dataDir, (db) => {
+  const isLive = deps.isLive ?? isRunLive, workRoot = deps.workRoot ?? tmpdir();
+  const reaped = withStore(deps.dataDir, (db) => {
     db.exec("BEGIN IMMEDIATE");
     try {
-      reapRunsInDb(db, isLive);
+      const reaped = reapRunsInDb(db, isLive);
       const running = db.prepare("SELECT id FROM runs WHERE factory = ? AND status = 'running'").get(factory.name) as { id: string } | undefined;
       if (running) throw new Error(`factory ${factory.name} is already running (${running.id})`);
       db.prepare("INSERT INTO runs (id, factory, trigger, status, created, updated, pid, source, model, phase) VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, 'preflight')").run(id, factory.name, trigger, started, started, process.pid, source, factory.model);
       db.exec("COMMIT");
+      return reaped;
     } catch (error) {
       db.exec("ROLLBACK");
       if (error instanceof Error && /UNIQUE constraint failed/.test(error.message)) {
@@ -262,6 +291,7 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
       throw error;
     }
   });
+  removeReaped(deps.dataDir, workRoot, reaped);
   activeRuns.add(id);
   deps.onStart?.(id);
   const controller = new AbortController();
@@ -275,12 +305,14 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
   let inputs: InputResult[] = [], publication: Publication | undefined;
   let status: RunStatus | undefined, stop: RunStatus | undefined, error: string | undefined, report: string | undefined, patch: string | undefined, diffStat: string | undefined, sha: string | undefined;
   let turns = 0, toolCalls = 0, toolErrors = 0, setupAttempts = 0, usage = zeroUsage();
-  let workspace: string | undefined, agentDir: string | undefined, workspaceRemoved = true;
+  let workspace: string | undefined, workspaceRemoved = true;
   let boxes: Boxes | undefined;
   try {
-    workspace = await mkdtemp(join(deps.workRoot ?? tmpdir(), "pi-factory-"));
-    agentDir = await mkdtemp(join(deps.workRoot ?? tmpdir(), "pi-factory-agent-"));
+    workspace = await mkdtemp(join(workRoot, "pi-factory-"));
     workspaceRemoved = false;
+    // In the workspace, so the one path the run records covers it; outside what the sandboxes mount.
+    const agentDir = join(workspace, "agent");
+    await mkdir(agentDir);
     checkpointRun(deps.dataDir, id, { phase: "preflight", workspacePath: workspace });
     sha = await preflight(deps.runtime, factory, controller.signal);
     const model = runtimeModel(deps.runtime, factory.model)!;
@@ -368,11 +400,8 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
     clearInterval(poll);
     signal?.removeEventListener("abort", onSignal);
     if (boxes) await Promise.allSettled([boxes.offline.close(), boxes.online.close()]);
-    const removals = await Promise.allSettled([
-      workspace ? rm(workspace, { recursive: true, force: true }) : Promise.resolve(),
-      agentDir ? rm(agentDir, { recursive: true, force: true }) : Promise.resolve(),
-    ]);
-    workspaceRemoved = removals[0]!.status === "fulfilled";
+    const [removal] = await Promise.allSettled([workspace ? rm(workspace, { recursive: true, force: true }) : Promise.resolve()]);
+    workspaceRemoved = removal!.status === "fulfilled";
     activeRuns.delete(id);
   }
   const now = Date.now();

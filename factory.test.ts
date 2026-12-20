@@ -10,7 +10,7 @@ import { type AssistantMessage, calculateCost, createAssistantMessageEventStream
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { parseFactory } from "./definitions.ts";
-import { hashOf, runFactory, skipCounter } from "./runner.ts";
+import { hashOf, reapRuns, runFactory, skipCounter } from "./runner.ts";
 import { withStore } from "./store.ts";
 import { Sandbox } from "@minhtri2710/pi-durable-shared/sandbox";
 import { runUnattended, unattendedRefusal } from "./unattended.ts";
@@ -713,5 +713,30 @@ test("the cancel poll only reads the store: it never recreates a removed one, an
     const outcome = await runFactory({ ...s.deps, setupSandbox: fake.open, onStart: (started) => { id = started; } }, factoryOf(s.repo, "\nsetup: [npm ci]"), "S", "manual");
     assert.equal(outcome.status, "cancelled");
     assert.equal(row(s.data, outcome.id).status, "cancelled");
+  } finally { await rm(s.root, { recursive: true, force: true }); }
+});
+
+test("reaping an interrupted run removes the pi-factory-* workspace it left in the work root, and keeps any other path, saying why", async () => {
+  const s = await setup();
+  try {
+    const dead = Number(execFileSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }));
+    const outside = join(s.root, "pi-factory-outside"), target = join(s.root, "target"), own = join(s.work, "pi-factory-own");
+    for (const dir of [outside, target, join(own, "repo")]) await mkdir(dir, { recursive: true });
+    await symlink(target, join(s.work, "pi-factory-link"));
+    const paths: Record<string, string> = { own, gone: join(s.work, "pi-factory-gone"), outside, link: join(s.work, "pi-factory-link"), other: join(s.work, "not-factory") };
+    await mkdir(paths.other!);
+    withStore(s.data, (db) => { for (const [name, path] of Object.entries(paths)) db.prepare("INSERT INTO runs (id, factory, trigger, status, created, pid, source, model, workspace_path) VALUES (?, ?, 'manual', 'running', 0, ?, 'S', 'faux/m', ?)").run(name, name, dead, path); });
+    reapRuns(s.data, s.work, () => false);
+    const stored = (id: string) => [row(s.data, id).status, row(s.data, id).workspace_path, row(s.data, id).error];
+    assert.deepEqual(stored("own"), ["interrupted", null, "the process running it ended"]);
+    assert.equal(existsSync(own), false);
+    assert.deepEqual(stored("gone"), ["interrupted", null, "the process running it ended"]);
+    for (const [id, why] of [["outside", /not a pi-factory-\* directory in /], ["link", /not a directory/], ["other", /not a pi-factory-\* directory in /]] as const) {
+      const [status, path, error] = stored(id);
+      assert.deepEqual([status, path], ["interrupted", paths[id]]);
+      assert.match(error, new RegExp(`its workspace .* was left in place: ${why.source}`));
+      assert.ok(existsSync(paths[id]!), id);
+    }
+    assert.ok(existsSync(target));
   } finally { await rm(s.root, { recursive: true, force: true }); }
 });

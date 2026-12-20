@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -36,7 +37,7 @@ export const runCommand = (name: string) => `${process.execPath} ${fileURLToPath
 /** Runs a factory with no person present, as a scheduler would: refused unless unattendedRefusal allows it. */
 export async function runUnattended(agentDir: string, name: string, deps: Omit<RunDeps, "dataDir">, signal?: AbortSignal): Promise<Outcome> {
   const dataDir = dataDirOf(agentDir);
-  reapRuns(dataDir, isRunLive);
+  reapRuns(dataDir, deps.workRoot ?? tmpdir(), isRunLive);
   const { factory, source } = await loadFactory(factoriesDir(agentDir), name);
   const refusal = unattendedRefusal(dataDir, factory, source);
   if (refusal) throw new Error(refusal);
