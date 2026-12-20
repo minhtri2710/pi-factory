@@ -367,6 +367,18 @@ test("skipCounter detects skipped tests from pytest, vitest, jest, and go test o
   });
 
   assert.deepEqual(count([
+    "tests/test_a.py::test_skip_one SKIPPED (needs GPU) [ 50%]",
+    "other/test_a.py::test_ok PASSED [100%]",
+    "SKIPPED [1] tests/test_a.py:12: needs GPU",
+    "SKIPPED [1] other/test_a.py:7: no network",
+    "SKIPPED [1] tests/test_c.py:3: optional dep",
+    "=== 1 passed, 3 skipped in 0.42s ===",
+  ].join("\n")), {
+    skipped: 3,
+    skippedTests: ["tests/test_a.py::test_skip_one (needs GPU)", "other/test_a.py:7 (no network)", "tests/test_c.py:3 (optional dep)"],
+  });
+
+  assert.deepEqual(count([
     "SKIPPED [1] tests/test_b.py:9: no network",
     "=== 3 passed, 1 skipped in 0.10s ===",
   ].join("\n")), {

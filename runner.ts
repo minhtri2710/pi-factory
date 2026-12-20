@@ -128,9 +128,9 @@ export function skipCounter() {
   const decoder = new TextDecoder();
   let partial = "", total = 0;
   const tests: string[] = [];
-  const pytestShort: string[] = [];
-  let sawPytestVerbose = false;
-  const addTest = (list: string[], entry: string) => { if (list.length < 100) list.push(entry); };
+  const pytestShort: { file: string; entry: string }[] = [];
+  const verboseFiles = new Set<string>();
+  const addTest = (list: string[], entry: string) => { if (list.length >= 100) return false; list.push(entry); return true; };
   const line = (raw: string) => {
     const text = raw.replace(/\u001b\[[0-9;]*m/g, "").trimEnd();
     const sum = text.match(/^(?:ℹ|#) skipped (\d+)$/)
@@ -140,9 +140,16 @@ export function skipCounter() {
     const node = text.match(/^\s*﹣ (.+?) \(\d+(?:\.\d+)?m?s\)(?: # (.*))?$/) ?? text.match(/^\s*ok \d+ - (.+?) # SKIP\b ?(.*)$/i);
     if (node) { addTest(tests, node[2] && node[2] !== "SKIP" ? `${node[1]} (${node[2]})` : node[1]!); return; }
     const pytestVerbose = text.match(/^\s*(\S+::\S+)\s+SKIPPED(?:\s+\((.+?)\))?(?:\s+\[\s*\d+%\])?\s*$/);
-    if (pytestVerbose) { sawPytestVerbose = true; addTest(tests, pytestVerbose[2] ? `${pytestVerbose[1]} (${pytestVerbose[2]})` : pytestVerbose[1]!); return; }
+    if (pytestVerbose) {
+      if (addTest(tests, pytestVerbose[2] ? `${pytestVerbose[1]} (${pytestVerbose[2]})` : pytestVerbose[1]!)) verboseFiles.add(pytestVerbose[1]!.split("::")[0]!);
+      return;
+    }
     const pytestSummary = text.match(/^SKIPPED \[\d+\]\s+(\S+:\d+)(?::\s+(.*))?$/);
-    if (pytestSummary) { addTest(pytestShort, pytestSummary[2] ? `${pytestSummary[1]} (${pytestSummary[2]})` : pytestSummary[1]!); return; }
+    if (pytestSummary) {
+      const file = pytestSummary[1]!.replace(/:\d+$/, "");
+      if (!verboseFiles.has(file) && pytestShort.length < 100) pytestShort.push({ file, entry: pytestSummary[2] ? `${pytestSummary[1]} (${pytestSummary[2]})` : pytestSummary[1]! });
+      return;
+    }
     const goSkip = text.match(/^\s*--- SKIP:\s+(\S+)(?:\s+\([\d.]+s\))?\s*$/);
     if (goSkip) { addTest(tests, goSkip[1]!); return; }
     if (!/\(\d+\s+tests?\b/i.test(text)) {
@@ -155,7 +162,7 @@ export function skipCounter() {
     done() {
       line(partial + decoder.decode());
       partial = "";
-      if (!sawPytestVerbose) for (const item of pytestShort) addTest(tests, item);
+      for (const item of pytestShort) if (!verboseFiles.has(item.file)) addTest(tests, item.entry);
       return { skipped: Math.max(total, tests.length), skippedTests: tests };
     },
   };
