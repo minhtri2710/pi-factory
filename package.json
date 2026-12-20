@@ -7,6 +7,9 @@
     "pi-package"
   ],
   "license": "MIT",
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "bin": {
     "pi-factory-run": "./run.ts"
   },
@@ -33,7 +36,8 @@
     "typescript": "^7.0.2"
   },
   "scripts": {
-    "test": "node --test *.test.ts",
-    "typecheck": "tsc -p ."
+    "test": "npm run lint:state && node --test *.test.ts",
+    "typecheck": "tsc -p .",
+    "lint:state": "pi-lint-state"
   }
 }

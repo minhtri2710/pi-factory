@@ -8,6 +8,7 @@ import { Type } from "typebox";
 import { budgetedStream } from "@minhtri2710/pi-durable-shared/budget";
 import { git, run } from "@minhtri2710/pi-durable-shared/command";
 import { addUsage, EMPTY_LOADER, runtimeModel, zeroUsage } from "@minhtri2710/pi-durable-shared/isolated-session";
+import { processState } from "@minhtri2710/pi-durable-shared/process-state";
 import { cloneWorkspace, Sandbox, sandboxProblem, type Workspace, workspaceGit } from "@minhtri2710/pi-durable-shared/sandbox";
 import { confinedTool, FILE_TOOLS } from "@minhtri2710/pi-durable-shared/workspace-tools";
 import { type Check, type Factory, SETUP_ATTEMPTS } from "./definitions.ts";
@@ -40,7 +41,7 @@ export type RunDeps = {
   isLive?: (id: string) => boolean;
 };
 
-const activeRuns: Set<string> = ((globalThis as any)[Symbol.for("pi-factory.active")] ??= new Set());
+const activeRuns = processState("pi-factory.active", () => new Set<string>());
 export const isRunLive = (id: string) => activeRuns.has(id);
 
 const MAX_REPORT = 20_000, MAX_PATCH = 1024 * 1024, MAX_INPUT = 64 * 1024;

@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { effects, factoriesDir, listFactories, loadFactory, MODES } from "./definitions.ts";
 import { type CheckResult, hashOf, preflight, reapRuns, runFactory, type Outcome } from "./runner.ts";
 import { bridgeRuntime } from "@minhtri2710/pi-durable-shared/isolated-session";
+import { processState } from "@minhtri2710/pi-durable-shared/process-state";
 import { rows, withStore } from "./store.ts";
 import { dataDirOf, runCommand, unattendedState } from "./unattended.ts";
 
@@ -16,7 +17,7 @@ const dataDir = () => dataDirOf(getAgentDir());
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: undefined });
 /** Runs this process executes, by id; process-wide so a /reload keeps the handle that cancels them. */
-const live: Map<string, AbortController> = ((globalThis as any)[Symbol.for("pi-factory.live")] ??= new Map());
+const live = processState("pi-factory.live", () => new Map<string, AbortController>());
 
 /** Asks the user; without a UI it refuses, so nothing that spends or widens what runs unattended happens unasked. */
 async function approve(ctx: ExtensionContext, title: string, body: string) {
