@@ -82,6 +82,7 @@ function reapRunsInDb(db: Parameters<Parameters<typeof withStore>[1]>[0], live: 
  * directly in the work root, not a symlink. Any other path is kept and named in the run's error, never removed.
  */
 function removeReaped(dataDir: string, workRoot: string, reaped: Reaped[]) {
+  const outcomes: { id: string; workspace: string; problem?: string }[] = [];
   for (const { id, workspace } of reaped) {
     const path = resolve(workspace);
     let problem: string | undefined;
@@ -92,10 +93,15 @@ function removeReaped(dataDir: string, workRoot: string, reaped: Reaped[]) {
         else problem = "not a directory";
       } catch (error: any) { if (error.code !== "ENOENT") problem = message(error); }
     }
-    withStore(dataDir, (db) => problem
-      ? db.prepare("UPDATE runs SET error = error || ? WHERE id = ?").run(`; its workspace ${workspace} was left in place: ${problem}`, id)
-      : db.prepare("UPDATE runs SET workspace_path = NULL WHERE id = ?").run(id));
+    outcomes.push({ id, workspace, problem });
   }
+  if (!outcomes.length) return;
+  withStore(dataDir, (db) => {
+    for (const { id, workspace, problem } of outcomes) {
+      if (problem) db.prepare("UPDATE runs SET error = error || ? WHERE id = ?").run(`; its workspace ${workspace} was left in place: ${problem}`, id);
+      else db.prepare("UPDATE runs SET workspace_path = NULL WHERE id = ?").run(id);
+    }
+  });
 }
 
 
