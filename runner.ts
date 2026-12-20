@@ -13,7 +13,7 @@ import { cloneWorkspace, Sandbox, sandboxProblem, type Workspace, workspaceGit }
 import { confinedTool, FILE_TOOLS, type PiToolBuilders } from "@minhtri2710/pi-durable-shared/workspace-tools";
 import { type Check, type Factory, SETUP_ATTEMPTS } from "./definitions.ts";
 import { fenced, githubRemote, type Publication, publishRun } from "./publish.ts";
-import { rows, withStore } from "./store.ts";
+import { readStore, rows, withStore } from "./store.ts";
 
 const TOOL_BUILDERS: PiToolBuilders = { createBashToolDefinition, createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition };
 
@@ -268,7 +268,7 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
   const onSignal = () => controller.abort();
   if (signal?.aborted) onSignal(); else signal?.addEventListener("abort", onSignal, { once: true });
   const poll = setInterval(() => {
-    try { if (withStore(deps.dataDir, (db) => (db.prepare("SELECT cancel FROM runs WHERE id = ?").get(id) as { cancel: number } | undefined)?.cancel)) controller.abort(); } catch {}
+    try { if (readStore(deps.dataDir, (db) => (db.prepare("SELECT cancel FROM runs WHERE id = ?").get(id) as { cancel: number } | undefined)?.cancel)) controller.abort(); } catch {}
   }, deps.pollMs ?? 1000);
   poll.unref?.();
   const checks: CheckResult[] = [];

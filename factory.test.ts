@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -695,5 +695,23 @@ test("runSetup stops early when setupMinutes deadline is already exhausted inste
     assert.equal(outcome.status, "error");
     assert.match(outcome.error!, /setup timed out before npm ci/);
     assert.equal(calls, 0);
+  } finally { await rm(s.root, { recursive: true, force: true }); }
+});
+
+test("the cancel poll only reads the store: it never recreates a removed one, and sees a cancel in one recreated under it", async () => {
+  const s = await setup();
+  try {
+    let id = "";
+    const fake = fakeSetup([async (_ws, _command, options) => {
+      for (const name of readdirSync(s.data)) rmSync(join(s.data, name));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.deepEqual(readdirSync(s.data), [], "ten polls left no store behind");
+      withStore(s.data, (db) => db.prepare("INSERT INTO runs (id, factory, trigger, status, created, pid, source, model, cancel) VALUES (?, 'f', 'manual', 'running', 0, ?, 'S', 'faux/m', 1)").run(id, process.pid));
+      await new Promise((resolve) => options.signal.aborted ? resolve(undefined) : options.signal.addEventListener("abort", resolve, { once: true }));
+      throw options.signal.reason;
+    }]);
+    const outcome = await runFactory({ ...s.deps, setupSandbox: fake.open, onStart: (started) => { id = started; } }, factoryOf(s.repo, "\nsetup: [npm ci]"), "S", "manual");
+    assert.equal(outcome.status, "cancelled");
+    assert.equal(row(s.data, outcome.id).status, "cancelled");
   } finally { await rm(s.root, { recursive: true, force: true }); }
 });

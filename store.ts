@@ -51,5 +51,16 @@ export function withStore<T>(dir: string, fn: (db: DatabaseSync) => T): T {
     return fn(db);
   } finally { db.close(); }
 }
+/**
+ * Reads the store as it is: opened read-only, so it never creates, migrates or writes it, for reads made often (a run's
+ * cancel poll). Throws when there is no store.
+ */
+export function readStore<T>(dir: string, fn: (db: DatabaseSync) => T): T {
+  const db = new DatabaseSync(join(dir, "factory.sqlite"), { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout=5000;");
+    return fn(db);
+  } finally { db.close(); }
+}
 /** Plain objects for rows, which node:sqlite returns with a null prototype. */
 export const rows = <T>(list: unknown[]) => list.map((row) => ({ ...(row as object) })) as T[];
