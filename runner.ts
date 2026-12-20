@@ -3,17 +3,19 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Api, Model, Usage } from "@earendil-works/pi-ai";
-import { createAgentSession, type ModelRuntime, SessionManager, SettingsManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, createBashToolDefinition, createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition, createExtensionRuntime, type ModelRuntime, SessionManager, SettingsManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { budgetedStream } from "@minhtri2710/pi-durable-shared/budget";
 import { git, run } from "@minhtri2710/pi-durable-shared/command";
-import { addUsage, EMPTY_LOADER, runtimeModel, zeroUsage } from "@minhtri2710/pi-durable-shared/isolated-session";
+import { addUsage, emptyLoader, runtimeModel, zeroUsage } from "@minhtri2710/pi-durable-shared/isolated-session";
 import { processState } from "@minhtri2710/pi-durable-shared/process-state";
 import { cloneWorkspace, Sandbox, sandboxProblem, type Workspace, workspaceGit } from "@minhtri2710/pi-durable-shared/sandbox";
-import { confinedTool, FILE_TOOLS } from "@minhtri2710/pi-durable-shared/workspace-tools";
+import { confinedTool, FILE_TOOLS, type PiToolBuilders } from "@minhtri2710/pi-durable-shared/workspace-tools";
 import { type Check, type Factory, SETUP_ATTEMPTS } from "./definitions.ts";
 import { fenced, githubRemote, type Publication, publishRun } from "./publish.ts";
 import { rows, withStore } from "./store.ts";
+
+const TOOL_BUILDERS: PiToolBuilders = { createBashToolDefinition, createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition };
 
 export type RunStatus = "running" | "done" | "error" | "budget" | "turn_limit" | "timeout" | "cancelled" | "interrupted";
 /** A check's outcome; `skipped` counts the tests node --test reported skipped, `skippedTests` names them with their reasons. */
@@ -302,9 +304,9 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
     }
     checkpointRun(deps.dataDir, id, { phase: "agent" });
     const made = boxes = { offline: new Sandbox(ws, { network: false }), online: new Sandbox(ws, { network: true }) };
-    const custom = factory.tools.map((name) => FILE_TOOLS.includes(name) ? confinedTool(name, made.offline) : checkTool(factory, made));
+    const custom = factory.tools.map((name) => FILE_TOOLS.includes(name) ? confinedTool(TOOL_BUILDERS, name, made.offline) : checkTool(factory, made));
     const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: true, maxRetries: 2 }, cacheWarming: "off" } as Parameters<typeof SettingsManager.inMemory>[0]);
-    const { session } = await createAgentSession({ cwd: clone, agentDir, model, thinkingLevel: factory.thinking, modelRuntime: deps.runtime, resourceLoader: EMPTY_LOADER, tools: factory.tools, customTools: custom, sessionManager: SessionManager.inMemory(clone), settingsManager });
+    const { session } = await createAgentSession({ cwd: clone, agentDir, model, thinkingLevel: factory.thinking, modelRuntime: deps.runtime, resourceLoader: emptyLoader(createExtensionRuntime), tools: factory.tools, customTools: custom, sessionManager: SessionManager.inMemory(clone), settingsManager });
     try {
       const extra = session.getAllTools().map((tool) => tool.name).filter((name) => !factory.tools.includes(name));
       if (extra.length) throw new Error(`the session offers tools the factory does not allow: ${extra.join(", ")}`);

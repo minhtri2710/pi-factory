@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type ExtensionContext, getAgentDir, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { effects, factoriesDir, listFactories, loadFactory, MODES } from "./definitions.ts";
 import { type CheckResult, hashOf, preflight, reapRuns, runFactory, type Outcome } from "./runner.ts";
@@ -88,7 +88,7 @@ export default function (pi: ExtensionAPI) {
   async function validate(name: string | undefined, ctx: ExtensionContext) {
     const names = name ? [name] : await listFactories(root());
     if (!names.length) return `No factories in ${root()}.`;
-    const runtime = await bridgeRuntime(ctx.modelRegistry);
+    const runtime = await bridgeRuntime(ModelRuntime, ctx.modelRegistry);
     return (await Promise.all(names.map(async (item) => {
       try {
         const { factory } = await loadFactory(root(), item);
@@ -100,7 +100,7 @@ export default function (pi: ExtensionAPI) {
 
   async function runNow(name: string, ctx: ExtensionContext, signal?: AbortSignal, onProgress?: (line: string) => void): Promise<Outcome> {
     const { factory, source } = await loadFactory(root(), name);
-    const runtime = await bridgeRuntime(ctx.modelRegistry);
+    const runtime = await bridgeRuntime(ModelRuntime, ctx.modelRegistry);
     const sha = await preflight(runtime, factory, signal);
     await approve(ctx, `Run factory ${factory.name}?`, [`${factory.description}`, `${factory.model} (${factory.thinking}) in a clone of ${factory.repo} at ${sha.slice(0, 12)}, mode ${factory.mode}: ${factory.tools.join(", ")}.`, `Budget $${factory.limits.maxCostUsd}, ${factory.limits.maxTurns} turns, ${factory.limits.minutes} min.`, ...factory.checks.length ? [`Checks run in a Gondolin microVM over the clone (no home, public HTTP(S) only where marked): ${factory.checks.map((check) => `${check.command}${check.network ? " [network]" : ""}`).join("; ")}`] : [], ...effects(factory)].join("\n"));
     const controller = new AbortController();
