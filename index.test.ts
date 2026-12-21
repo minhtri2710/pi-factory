@@ -28,9 +28,10 @@ async function load(options: { hasUI: boolean; confirm?: boolean; fields?: strin
   runtime.registerNativeProvider(faux.provider);
   const tools: Record<string, any> = {}, commands: Record<string, any> = {}, handlers: Record<string, any> = {}, usage: any[] = [], confirms: string[] = [], notes: string[] = [];
   extension({ registerTool: (tool: any) => { tools[tool.name] = tool; }, registerCommand: (name: string, command: any) => { commands[name] = command; }, on: (event: string, handler: any) => { handlers[event] = handler; }, appendUsage: (record: any) => usage.push(record) } as any);
-  const ctx = { hasUI: options.hasUI, cwd: agentDir, modelRegistry: new ModelRegistry(runtime), ui: { confirm: async (title: string, body: string) => { confirms.push(title + "\n" + body); return options.confirm ?? true; }, notify: (text: string) => notes.push(text), setStatus: () => {} } } as any;
+  const confirmOpts: unknown[] = [];
+  const ctx = { hasUI: options.hasUI, cwd: agentDir, modelRegistry: new ModelRegistry(runtime), ui: { confirm: async (title: string, body: string, opts?: unknown) => { confirms.push(title + "\n" + body); confirmOpts.push(opts); return options.confirm ?? true; }, notify: (text: string) => notes.push(text), setStatus: () => {} } } as any;
   const call = async (name: string, params: object) => (await tools[name].execute("t", params, undefined, undefined, ctx)).content[0].text as string;
-  return { agentDir, faux, tools, commands, handlers, usage, confirms, notes, ctx, call, done: () => rm(agentDir, { recursive: true, force: true }) };
+  return { agentDir, faux, tools, commands, handlers, usage, confirms, confirmOpts, notes, ctx, call, done: () => rm(agentDir, { recursive: true, force: true }) };
 }
 
 test("four tools in the deferred factory namespace; list shows each factory and an invalid one's error; validate checks model and ref", async () => {
@@ -124,5 +125,41 @@ test("the run and enable prompts name the host inputs, the networked setup and t
     withStore(join(e.agentDir, "factories"), (db) => db.prepare("INSERT INTO runs (id, factory, trigger, status, created, pid, source, model, inputs, publish, issue_url, pr_url) VALUES ('r1', 'audit', 'manual', 'done', 0, 1, 'S', 'faux/m', '[{\"name\":\"tools\",\"code\":0}]', 'published: issue x, pull request y', 'https://github.com/o/r/issues/7', 'https://github.com/o/r/pull/8')").run());
     assert.match(await e.call("factory_read", { view: "run", id: "r1" }), /inputs: ok tools\npublish: published: issue x, pull request y\nissue: https:\/\/github\.com\/o\/r\/issues\/7\npull request: https:\/\/github\.com\/o\/r\/pull\/8/);
     assert.match(await e.call("factory_read", { view: "runs" }), /^r1 · manual · done · .* · https:\/\/github\.com\/o\/r\/pull\/8$/);
+  } finally { await e.done(); }
+});
+
+test("factory_read truncates oversized patches with a notice, tools return structuredContent matching outputSchema, and signals reach confirm and validate", async () => {
+  const e = await load({ hasUI: true, fields: "\nunattended: true" });
+  try {
+    for (const tool of Object.values(e.tools)) assert.ok(tool.outputSchema, `${tool.name} declares outputSchema`);
+    const bigPatch = Array.from({ length: 3000 }, (_, i) => `+line ${i} ${"x".repeat(40)}`).join("\n");
+    withStore(join(e.agentDir, "factories"), (db) => db.prepare("INSERT INTO runs (id, factory, trigger, status, created, pid, source, model, patch) VALUES ('big', 'audit', 'manual', 'done', 0, 1, 'S', 'faux/m', ?)").run(bigPatch));
+    const readRes = await e.tools.factory_read.execute("t", { view: "run", id: "big" }, undefined, undefined, e.ctx);
+    assert.match(readRes.content[0].text, /\[Output truncated: showing \d+ of \d+ lines/);
+    assert.ok(Buffer.byteLength(readRes.content[0].text, "utf8") < 60 * 1024);
+    assert.equal(readRes.structuredContent.view, "run");
+    assert.equal(readRes.structuredContent.truncated, true);
+    assert.equal(readRes.structuredContent.run.id, "big");
+
+    const valRes = await e.tools.factory_validate.execute("t", { name: "audit" }, undefined, undefined, e.ctx);
+    assert.equal(valRes.structuredContent.results[0].name, "audit");
+    assert.equal(valRes.structuredContent.results[0].valid, true);
+
+    const aborted = new AbortController();
+    aborted.abort(new Error("cancelled"));
+    const abortedVal = await e.tools.factory_validate.execute("t", { name: "audit" }, aborted.signal, undefined, e.ctx);
+    assert.equal(abortedVal.structuredContent.results[0].valid, false);
+
+    const runController = new AbortController();
+    e.faux.setResponses([fauxAssistantMessage("Ok.")]);
+    const runRes = await e.tools.factory_run.execute("t", { name: "audit" }, runController.signal, undefined, e.ctx);
+    assert.deepEqual(e.confirmOpts.at(-1), { signal: runController.signal }, "runNow passes { signal } to confirm");
+    assert.equal(runRes.structuredContent.status, "done");
+
+    const ctrlController = new AbortController();
+    const ctrlRes = await e.tools.factory_control.execute("t", { action: "enable", id: "audit" }, ctrlController.signal, undefined, e.ctx);
+    assert.deepEqual(e.confirmOpts.at(-1), { signal: ctrlController.signal }, "control passes { signal } to confirm");
+    assert.equal(ctrlRes.structuredContent.action, "enable");
+    assert.equal(ctrlRes.structuredContent.ok, true);
   } finally { await e.done(); }
 });

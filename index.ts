@@ -1,8 +1,8 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, formatSize, getAgentDir, ModelRuntime, truncateHead } from "@earendil-works/pi-coding-agent";
-import { StringEnum } from "@earendil-works/pi-ai";
-import { Type } from "typebox";
+import { type JsonValue, StringEnum } from "@earendil-works/pi-ai";
+import { type Static, Type } from "typebox";
 import { effects, factoriesDir, listFactories, loadFactory, MODES } from "./definitions.ts";
 import { type CheckResult, hashOf, preflight, reapRuns, runFactory, type Outcome } from "./runner.ts";
 import { bridgeRuntime } from "@minhtri2710/pi-durable-shared/isolated-session";
@@ -17,7 +17,7 @@ const MAX_LIMIT = 50;
 const root = () => factoriesDir(getAgentDir());
 const dataDir = () => dataDirOf(getAgentDir());
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
-const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: undefined });
+const resultOf = <T extends object>(value: string, structuredContent: T) => ({ content: [{ type: "text" as const, text: value }], details: undefined, structuredContent: structuredContent as unknown as JsonValue });
 function truncateRead(output: string) {
   const result = truncateHead(output);
   if (!result.truncated) return { text: output, truncated: false };
@@ -67,49 +67,208 @@ const ControlSchema = Type.Object({
   id: Type.String({ maxLength: 200, description: "enable/disable: factory name; cancel: run id" }),
 });
 
+const CheckSummarySchema = Type.Object({
+  name: Type.String(),
+  code: Type.Integer(),
+  timedOut: Type.Boolean(),
+  skipped: Type.Integer(),
+  skippedTests: Type.Array(Type.String()),
+});
+const RunSummarySchema = Type.Object({
+  id: Type.String(),
+  factory: Type.String(),
+  trigger: Type.String(),
+  status: Type.String(),
+  created: Type.Number(),
+  ended: Type.Union([Type.Number(), Type.Null()]),
+  costUsd: Type.Number(),
+  diffStat: Type.Optional(Type.String()),
+  issueUrl: Type.Optional(Type.String()),
+  prUrl: Type.Optional(Type.String()),
+  error: Type.Optional(Type.String()),
+});
+const ReadOutputSchema = Type.Object({
+  view: stringEnum(["list", "show", "runs", "run"] as const),
+  truncated: Type.Boolean(),
+  factories: Type.Optional(Type.Array(Type.Object({
+    name: Type.String(),
+    valid: Type.Boolean(),
+    mode: Type.Optional(Type.String()),
+    model: Type.Optional(Type.String()),
+    unattended: Type.Optional(Type.String()),
+    schedule: Type.Optional(Type.String()),
+    description: Type.Optional(Type.String()),
+    lastRun: Type.Optional(RunSummarySchema),
+    error: Type.Optional(Type.String()),
+  }))),
+  factory: Type.Optional(Type.Object({
+    name: Type.String(),
+    path: Type.String(),
+    mode: Type.String(),
+    model: Type.String(),
+    thinking: Type.String(),
+    tools: Type.Array(Type.String()),
+    limits: Type.Object({ maxCostUsd: Type.Number(), maxTurns: Type.Integer(), minutes: Type.Integer(), checkMinutes: Type.Integer(), setupMinutes: Type.Integer() }),
+    source: Type.String(),
+  })),
+  runs: Type.Optional(Type.Array(RunSummarySchema)),
+  run: Type.Optional(Type.Object({
+    id: Type.String(),
+    factory: Type.String(),
+    trigger: Type.String(),
+    status: Type.String(),
+    created: Type.Number(),
+    ended: Type.Union([Type.Number(), Type.Null()]),
+    sha: Type.Union([Type.String(), Type.Null()]),
+    model: Type.String(),
+    turns: Type.Integer(),
+    toolCalls: Type.Integer(),
+    toolErrors: Type.Integer(),
+    setupAttempts: Type.Integer(),
+    costUsd: Type.Number(),
+    inputs: Type.Array(Type.Object({ name: Type.String(), code: Type.Integer() })),
+    checks: Type.Array(CheckSummarySchema),
+    publish: Type.Union([Type.String(), Type.Null()]),
+    issueUrl: Type.Union([Type.String(), Type.Null()]),
+    prUrl: Type.Union([Type.String(), Type.Null()]),
+    diffStat: Type.Union([Type.String(), Type.Null()]),
+    error: Type.Union([Type.String(), Type.Null()]),
+    report: Type.Union([Type.String(), Type.Null()]),
+    patch: Type.Union([Type.String(), Type.Null()]),
+  })),
+});
+const ValidateOutputSchema = Type.Object({
+  results: Type.Array(Type.Object({
+    name: Type.String(),
+    valid: Type.Boolean(),
+    mode: Type.Optional(Type.String()),
+    tools: Type.Optional(Type.Array(Type.String())),
+    repo: Type.Optional(Type.String()),
+    ref: Type.Optional(Type.String()),
+    sha: Type.Optional(Type.String()),
+    error: Type.Optional(Type.String()),
+  })),
+});
+const RunOutputSchema = Type.Object({
+  id: Type.String(),
+  status: Type.String(),
+  costUsd: Type.Number(),
+  setupAttempts: Type.Integer(),
+  checks: Type.Array(CheckSummarySchema),
+  diffStat: Type.Optional(Type.String()),
+  error: Type.Optional(Type.String()),
+  report: Type.Optional(Type.String()),
+  publication: Type.Optional(Type.Object({
+    state: Type.String(),
+    detail: Type.String(),
+    issueUrl: Type.Optional(Type.String()),
+    prUrl: Type.Optional(Type.String()),
+  })),
+});
+const ControlOutputSchema = Type.Object({
+  action: stringEnum(["enable", "disable", "cancel"] as const),
+  id: Type.String(),
+  ok: Type.Boolean(),
+  message: Type.String(),
+  command: Type.Optional(Type.String()),
+});
+
+const runSummary = (row: RunRow) => ({
+  id: row.id,
+  factory: row.factory,
+  trigger: row.trigger,
+  status: row.status,
+  created: row.created,
+  ended: row.ended,
+  costUsd: row.cost,
+  ...(row.diff_stat ? { diffStat: row.diff_stat } : {}),
+  ...(row.issue_url ? { issueUrl: row.issue_url } : {}),
+  ...(row.pr_url ? { prUrl: row.pr_url } : {}),
+  ...(row.error ? { error: row.error } : {}),
+});
+const checkSummary = (check: CheckResult) => ({
+  name: check.name,
+  code: check.code,
+  timedOut: check.timedOut,
+  skipped: check.skipped,
+  skippedTests: check.skippedTests,
+});
+
 export default function (pi: ExtensionAPI) {
   const spend = (provider: string, model: string, usage: any) => { try { pi.appendUsage({ kind: "factory", provider, model, usage }); } catch {} };
   const reap = () => reapRuns(dataDir(), tmpdir(), (id) => live.has(id));
 
-  async function read(params: { view: string; id?: string; limit?: number }) {
+  async function read(params: { view: "list" | "show" | "runs" | "run"; id?: string; limit?: number }) {
     reap();
     if (params.view === "list") {
       const names = await listFactories(root());
-      if (!names.length) return `No factories in ${root()}.`;
-      return (await Promise.all(names.map(async (name) => {
+      if (!names.length) return { text: `No factories in ${root()}.`, data: { view: "list" as const, factories: [] } };
+      const items = await Promise.all(names.map(async (name) => {
         try {
           const { factory, source } = await loadFactory(root(), name);
           const last = withStore(dataDir(), (db) => rows<RunRow>(db.prepare("SELECT * FROM runs WHERE factory = ? ORDER BY created DESC LIMIT 1").all(name))[0]);
-          return `${name} · ${factory.mode} · ${factory.model} · ${unattendedState(dataDir(), factory, source)}${factory.schedule ? ` · schedule ${factory.schedule} (not installed)` : ""} · ${factory.description}${last ? `\n  last: ${runLine(last)}` : ""}`;
-        } catch (error) { return `${name} · INVALID · ${message(error)}`; }
-      }))).join("\n");
+          const unattended = unattendedState(dataDir(), factory, source);
+          return {
+            line: `${name} · ${factory.mode} · ${factory.model} · ${unattended}${factory.schedule ? ` · schedule ${factory.schedule} (not installed)` : ""} · ${factory.description}${last ? `\n  last: ${runLine(last)}` : ""}`,
+            entry: { name, valid: true, mode: factory.mode, model: factory.model, unattended, ...(factory.schedule ? { schedule: factory.schedule } : {}), description: factory.description, ...(last ? { lastRun: runSummary(last) } : {}) },
+          };
+        } catch (error) {
+          const err = message(error);
+          return { line: `${name} · INVALID · ${err}`, entry: { name, valid: false, error: err } };
+        }
+      }));
+      return { text: items.map((item) => item.line).join("\n"), data: { view: "list" as const, factories: items.map((item) => item.entry) } };
     }
     if (params.view === "show") {
       if (!params.id) throw new Error("view show needs id");
       const { factory, source } = await loadFactory(root(), params.id);
-      return `${join(root(), factory.name, "FACTORY.md")} · tools ${factory.tools.join(", ")} · budget $${factory.limits.maxCostUsd}, ${factory.limits.maxTurns} turns, ${factory.limits.minutes} min\n\n${source}`;
+      const path = join(root(), factory.name, "FACTORY.md");
+      return {
+        text: `${path} · tools ${factory.tools.join(", ")} · budget $${factory.limits.maxCostUsd}, ${factory.limits.maxTurns} turns, ${factory.limits.minutes} min\n\n${source}`,
+        data: { view: "show" as const, factory: { name: factory.name, path, mode: factory.mode, model: factory.model, thinking: factory.thinking, tools: factory.tools, limits: factory.limits, source } },
+      };
     }
     if (params.view === "runs") {
       const list = withStore(dataDir(), (db) => rows<RunRow>(params.id ? db.prepare("SELECT * FROM runs WHERE factory = ? ORDER BY created DESC LIMIT ?").all(params.id, params.limit ?? 10) : db.prepare("SELECT * FROM runs ORDER BY created DESC LIMIT ?").all(params.limit ?? 10)));
-      return list.length ? list.map(runLine).join("\n") : "No factory runs.";
+      return { text: list.length ? list.map(runLine).join("\n") : "No factory runs.", data: { view: "runs" as const, runs: list.map(runSummary) } };
     }
     if (!params.id) throw new Error("view run needs id");
     const row = withStore(dataDir(), (db) => rows<RunRow>(db.prepare("SELECT * FROM runs WHERE id = ?").all(params.id!))[0]);
     if (!row) throw new Error(`no factory run ${params.id}`);
-    return describe(row);
+    const inputs = (JSON.parse(row.inputs) as { name: string; code: number }[]).map(({ name, code }) => ({ name, code }));
+    const checks = (JSON.parse(row.checks) as CheckResult[]).map(checkSummary);
+    return {
+      text: describe(row),
+      data: {
+        view: "run" as const,
+        run: {
+          id: row.id, factory: row.factory, trigger: row.trigger, status: row.status, created: row.created, ended: row.ended,
+          sha: row.sha, model: row.model, turns: row.turns, toolCalls: row.tool_calls, toolErrors: row.tool_errors,
+          setupAttempts: row.setup_attempts, costUsd: row.cost, inputs, checks, publish: row.publish,
+          issueUrl: row.issue_url, prUrl: row.pr_url, diffStat: row.diff_stat, error: row.error, report: row.report, patch: row.patch,
+        },
+      },
+    };
   }
 
   async function validate(name: string | undefined, ctx: ExtensionContext, signal?: AbortSignal) {
     const names = name ? [name] : await listFactories(root());
-    if (!names.length) return `No factories in ${root()}.`;
+    if (!names.length) return { text: `No factories in ${root()}.`, results: [] };
     const runtime = await bridgeRuntime(ModelRuntime, ctx.modelRegistry);
-    return (await Promise.all(names.map(async (item) => {
+    const items = await Promise.all(names.map(async (item) => {
       try {
         const { factory } = await loadFactory(root(), item);
         const sha = await preflight(runtime, factory, signal);
-        return `${item}: valid · ${factory.mode} with ${factory.tools.join(", ")} · ${factory.repo} at ${factory.ref} = ${sha.slice(0, 12)}`;
-      } catch (error) { return `${item}: ${message(error)}`; }
-    }))).join("\n");
+        return {
+          line: `${item}: valid · ${factory.mode} with ${factory.tools.join(", ")} · ${factory.repo} at ${factory.ref} = ${sha.slice(0, 12)}`,
+          entry: { name: item, valid: true, mode: factory.mode, tools: factory.tools, repo: factory.repo, ref: factory.ref, sha },
+        };
+      } catch (error) {
+        const err = message(error);
+        return { line: `${item}: ${err}`, entry: { name: item, valid: false, error: err } };
+      }
+    }));
+    return { text: items.map((item) => item.line).join("\n"), results: items.map((item) => item.entry) };
   }
 
   async function runNow(name: string, ctx: ExtensionContext, signal?: AbortSignal, onProgress?: (line: string) => void): Promise<Outcome> {
@@ -126,41 +285,69 @@ export default function (pi: ExtensionAPI) {
     } finally { signal?.removeEventListener("abort", onSignal); if (id) live.delete(id); }
   }
 
-  async function control(params: { action: string; id: string }, ctx: ExtensionContext, signal?: AbortSignal) {
+  async function control(params: { action: "enable" | "disable" | "cancel"; id: string }, ctx: ExtensionContext, signal?: AbortSignal) {
     if (params.action === "cancel") {
       const row = withStore(dataDir(), (db) => db.prepare("UPDATE runs SET cancel = 1 WHERE id = ? AND status = 'running' RETURNING id").get(params.id));
       live.get(params.id)?.abort();
-      return row ? `Cancelling ${params.id}.` : `No running factory run ${params.id}.`;
+      const textOut = row ? `Cancelling ${params.id}.` : `No running factory run ${params.id}.`;
+      return { text: textOut, data: { action: "cancel" as const, id: params.id, ok: Boolean(row), message: textOut } };
     }
     if (params.action === "disable") {
       const changed = withStore(dataDir(), (db) => db.prepare("DELETE FROM enabled WHERE factory = ?").run(params.id).changes);
-      return changed ? `Unattended runs of ${params.id} are disabled.` : `${params.id} was not enabled.`;
+      const textOut = changed ? `Unattended runs of ${params.id} are disabled.` : `${params.id} was not enabled.`;
+      return { text: textOut, data: { action: "disable" as const, id: params.id, ok: Boolean(changed), message: textOut } };
     }
     const { factory, source } = await loadFactory(root(), params.id);
     if (!factory.unattended) throw new Error(`factory ${factory.name} does not opt in to unattended runs: set unattended: true in its FACTORY.md`);
     await approve(ctx, `Allow factory ${factory.name} to run unattended?`, [`Any scheduler you set up may then run pi-factory-run ${factory.name} without asking, until you disable it or the file changes.`, `Mode ${factory.mode}: ${factory.tools.join(", ")}; ${MODES[factory.mode].includes("edit" as never) ? "changes are kept as a patch, never applied." : "no file changes are kept."}`, `Budget per run $${factory.limits.maxCostUsd}.`, ...effects(factory), "", source].join("\n"), signal);
     withStore(dataDir(), (db) => db.prepare("INSERT INTO enabled (factory, hash, at) VALUES (?, ?, ?) ON CONFLICT(factory) DO UPDATE SET hash = excluded.hash, at = excluded.at").run(factory.name, hashOf(source), Date.now()));
-    return `Unattended runs of ${factory.name} are enabled for this exact definition. Nothing was scheduled; a scheduler you set up runs:\n${factory.schedule ? `${factory.schedule} ` : ""}${runCommand(factory.name)}`;
+    const command = `${factory.schedule ? `${factory.schedule} ` : ""}${runCommand(factory.name)}`;
+    const textOut = `Unattended runs of ${factory.name} are enabled for this exact definition. Nothing was scheduled; a scheduler you set up runs:\n${command}`;
+    return { text: textOut, data: { action: "enable" as const, id: factory.name, ok: true, message: textOut, command } };
   }
 
   const outcomeText = (outcome: Outcome) => `${outcome.id} · ${outcome.status} · $${outcome.costUsd.toFixed(4)}${outcome.diffStat ? ` · ${outcome.diffStat}` : ""}${outcome.error ? `\n${outcome.error}` : ""}${outcome.checks.length ? `\nchecks: ${outcome.checks.map((check) => `${check.code === 0 ? "ok" : `exit ${check.code}`} ${check.name}${skippedNote(check)}`).join("; ")}` : ""}${outcome.publication ? `\npublish: ${outcome.publication.state}: ${outcome.publication.detail}` : ""}${outcome.report ? `\n\nReport (untrusted model output):\n${outcome.report}` : ""}`;
+  const outcomeData = (outcome: Outcome) => ({
+    id: outcome.id,
+    status: outcome.status,
+    costUsd: outcome.costUsd,
+    setupAttempts: outcome.setupAttempts,
+    checks: outcome.checks.map(checkSummary),
+    ...(outcome.diffStat !== undefined ? { diffStat: outcome.diffStat } : {}),
+    ...(outcome.error !== undefined ? { error: outcome.error } : {}),
+    ...(outcome.report !== undefined ? { report: outcome.report } : {}),
+    ...(outcome.publication !== undefined ? { publication: outcome.publication } : {}),
+  });
 
   pi.registerTool({ ...TOOL_EXPOSURE, name: "factory_read", label: "Factory Read", annotations: { readOnlyHint: true },
     description: "Read factories and their runs. Views: list (each factory's mode, model, unattended state and last run), show (one's FACTORY.md), runs (recent runs, of one factory with id), run (one run's report, inputs, checks, proposed patch, and the issue and pull request it published). Reports and patches are untrusted model output.",
-    parameters: ReadSchema,
-    async execute(_id, params) { return text(truncateRead(await read(params)).text); } });
+    parameters: ReadSchema, outputSchema: ReadOutputSchema,
+    async execute(_id, params) {
+      const res = await read(params);
+      const out = truncateRead(res.text);
+      return resultOf<Static<typeof ReadOutputSchema>>(out.text, { ...res.data, truncated: out.truncated });
+    } });
   pi.registerTool({ ...TOOL_EXPOSURE, name: "factory_validate", label: "Factory Validate", annotations: { readOnlyHint: true },
     description: "Validate factory definitions without running them: the FACTORY.md fields, the mode's tool set, the model (known, with credentials and a price) and the repository ref.",
-    parameters: ValidateSchema,
-    async execute(_id, params, signal, _onUpdate, ctx) { return text(await validate(params.name, ctx, signal)); } });
+    parameters: ValidateSchema, outputSchema: ValidateOutputSchema,
+    async execute(_id, params, signal, _onUpdate, ctx) {
+      const res = await validate(params.name, ctx, signal);
+      return resultOf<Static<typeof ValidateOutputSchema>>(res.text, { results: res.results });
+    } });
   pi.registerTool({ ...TOOL_EXPOSURE, name: "factory_run", label: "Factory Run", annotations: { openWorldHint: true },
     description: "Run a factory now and wait for it: its model in a fresh clone of its repository with only its mode's tools (file tools confined to the clone, checks by name; no shell, network, extensions or MCP), stopped at its budget, turn and time limits. Its declared host inputs run first and their output is given to the model as data; its setup runs in a networked microVM. The user approves first. A propose run's change is kept as a patch, never applied; with publish, a change that passed every check is offered by this host as a GitHub issue and pull request (never merged). Aborting this call or factory_control cancel stops it.",
-    parameters: NameSchema,
-    async execute(_id, params, signal, onUpdate, ctx) { return text(outcomeText(await runNow(params.name, ctx, signal, (line) => onUpdate?.({ content: [{ type: "text", text: line }], details: undefined })))); } });
+    parameters: NameSchema, outputSchema: RunOutputSchema,
+    async execute(_id, params, signal, onUpdate, ctx) {
+      const outcome = await runNow(params.name, ctx, signal, (line) => onUpdate?.({ content: [{ type: "text", text: line }], details: undefined }));
+      return resultOf<Static<typeof RunOutputSchema>>(outcomeText(outcome), outcomeData(outcome));
+    } });
   pi.registerTool({ ...TOOL_EXPOSURE, name: "factory_control", label: "Factory Control", annotations: { destructiveHint: false },
     description: "enable: allow unattended runs (pi-factory-run <name> from a scheduler the user sets up) of a factory that opts in with unattended: true, pinned to its current FACTORY.md; the user approves. disable: withdraw that. cancel: stop a running run by id, here or in another process.",
-    parameters: ControlSchema,
-    async execute(_id, params, signal, _onUpdate, ctx) { return text(await control(params, ctx, signal)); } });
+    parameters: ControlSchema, outputSchema: ControlOutputSchema,
+    async execute(_id, params, signal, _onUpdate, ctx) {
+      const res = await control(params, ctx, signal);
+      return resultOf<Static<typeof ControlOutputSchema>>(res.text, res.data);
+    } });
 
   const USAGE = "Usage: /factory [list] · /factory show|runs|validate|run|enable|disable <name> · /factory run-info|cancel <run id>";
   pi.registerCommand("factory", { description: "Factories: list, show, runs, run-info, validate, run, enable, disable, cancel", getArgumentCompletions: (prefix) => {
@@ -172,14 +359,14 @@ export default function (pi: ExtensionAPI) {
     try {
       let out: string;
       if (rest.length) { ctx.ui.notify(USAGE, "warning"); return; }
-      if (verb === "list" && !target) out = await read({ view: "list" });
-      else if (verb === "runs") out = await read({ view: "runs", ...target ? { id: target } : {} });
-      else if (verb === "validate") out = await validate(target, ctx);
+      if (verb === "list" && !target) out = (await read({ view: "list" })).text;
+      else if (verb === "runs") out = (await read({ view: "runs", ...target ? { id: target } : {} })).text;
+      else if (verb === "validate") out = (await validate(target, ctx)).text;
       else if (!target) { ctx.ui.notify(USAGE, "warning"); return; }
-      else if (verb === "show") out = await read({ view: "show", id: target });
-      else if (verb === "run-info") out = await read({ view: "run", id: target });
+      else if (verb === "show") out = (await read({ view: "show", id: target })).text;
+      else if (verb === "run-info") out = (await read({ view: "run", id: target })).text;
       else if (verb === "run") { out = outcomeText(await runNow(target, ctx, undefined, (line) => ctx.ui.setStatus("pi-factory", line))); ctx.ui.setStatus("pi-factory", undefined); }
-      else if (verb === "enable" || verb === "disable" || verb === "cancel") out = await control({ action: verb, id: target }, ctx);
+      else if (verb === "enable" || verb === "disable" || verb === "cancel") out = (await control({ action: verb, id: target }, ctx)).text;
       else { ctx.ui.notify(USAGE, "warning"); return; }
       ctx.ui.notify(out, "info");
     } catch (error) { ctx.ui.setStatus("pi-factory", undefined); ctx.ui.notify(message(error), "error"); }
