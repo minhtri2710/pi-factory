@@ -1,6 +1,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, formatSize, getAgentDir, ModelRuntime, truncateHead } from "@earendil-works/pi-coding-agent";
+import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { effects, factoriesDir, listFactories, loadFactory, MODES } from "./definitions.ts";
 import { type CheckResult, hashOf, preflight, reapRuns, runFactory, type Outcome } from "./runner.ts";
@@ -53,15 +54,16 @@ function describe(row: RunRow) {
     ...row.patch ? [`\nProposed patch (apply with git apply after review; untrusted):\n${row.patch}`] : []].join("\n");
 }
 
+const stringEnum = <T extends readonly string[]>(values: T, options?: { description?: string }) => Type.Unsafe<T[number]>(StringEnum(values, options));
 const ReadSchema = Type.Object({
-  view: Type.Union([Type.Literal("list"), Type.Literal("show"), Type.Literal("runs"), Type.Literal("run")], { description: "list: factories with their mode, unattended state and last run; show: one's definition; runs: recent runs (of one factory when id is given); run: one run's report, checks and patch" }),
+  view: stringEnum(["list", "show", "runs", "run"] as const, { description: "list: factories with their mode, unattended state and last run; show: one's definition; runs: recent runs (of one factory when id is given); run: one run's report, checks and patch" }),
   id: Type.Optional(Type.String({ maxLength: 200, description: "show: factory name; runs: optional factory name; run: run id" })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_LIMIT, description: "runs: how many (default 10)" })),
 });
 const NameSchema = Type.Object({ name: Type.String({ maxLength: 64, description: "Factory name (its directory under factories/)" }) });
 const ValidateSchema = Type.Object({ name: Type.Optional(Type.String({ maxLength: 64, description: "One factory; all of them when omitted" })) });
 const ControlSchema = Type.Object({
-  action: Type.Union([Type.Literal("enable"), Type.Literal("disable"), Type.Literal("cancel")], { description: "enable: allow unattended runs of the definition as it is now (asks the user); disable: stop allowing them; cancel: stop a running run, in this or another process" }),
+  action: stringEnum(["enable", "disable", "cancel"] as const, { description: "enable: allow unattended runs of the definition as it is now (asks the user); disable: stop allowing them; cancel: stop a running run, in this or another process" }),
   id: Type.String({ maxLength: 200, description: "enable/disable: factory name; cancel: run id" }),
 });
 

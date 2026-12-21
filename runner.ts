@@ -3,7 +3,7 @@ import { lstatSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import type { Api, Model, Usage } from "@earendil-works/pi-ai";
+import { StringEnum, type Api, type Model, type Usage } from "@earendil-works/pi-ai";
 import { createAgentSession, createBashToolDefinition, createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition, createExtensionRuntime, formatSize, type ModelRuntime, SessionManager, SettingsManager, type ToolDefinition, truncateTail } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { budgetedStream } from "@minhtri2710/pi-durable-shared/budget";
@@ -258,7 +258,7 @@ function checkTool(factory: Factory, boxes: Boxes): ToolDefinition<any, any> {
   return {
     name: "run_check", label: "Run Check",
     description: `Run one of this factory's checks in the workspace and get its exit code and the end of its output. Checks: ${factory.checks.map((check) => `${check.name} (${check.command})`).join("; ")}.`,
-    parameters: Type.Object({ name: Type.Union(names.map((name) => Type.Literal(name))) }),
+    parameters: Type.Object({ name: Type.Unsafe<string>(StringEnum(names)) }),
     async execute(_id, params: { name: string }, signal) {
       const check = factory.checks.find((item) => item.name === params.name);
       if (!check) throw new Error(`no check ${params.name}`);
