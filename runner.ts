@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Api, Model, Usage } from "@earendil-works/pi-ai";
-import { createAgentSession, createBashToolDefinition, createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition, createExtensionRuntime, type ModelRuntime, SessionManager, SettingsManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, createBashToolDefinition, createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition, createExtensionRuntime, formatSize, type ModelRuntime, SessionManager, SettingsManager, type ToolDefinition, truncateTail } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { budgetedStream } from "@minhtri2710/pi-durable-shared/budget";
 import { git, run } from "@minhtri2710/pi-durable-shared/command";
@@ -260,7 +260,11 @@ function checkTool(factory: Factory, boxes: Boxes): ToolDefinition<any, any> {
       const check = factory.checks.find((item) => item.name === params.name);
       if (!check) throw new Error(`no check ${params.name}`);
       const result = await runCheck(factory, check, boxes, signal);
-      return { content: [{ type: "text" as const, text: `${check.name} exited ${result.code}${result.timedOut ? " (timed out)" : ""}\n${result.output.slice(-4000)}` }], details: undefined };
+      const tail = truncateTail(result.output, { maxLines: 200, maxBytes: 4000 });
+      const body = tail.truncated
+        ? `[output truncated to last ${tail.outputLines} of ${tail.totalLines} lines (${formatSize(tail.outputBytes)} of ${formatSize(tail.totalBytes)})]\n${tail.content}`
+        : tail.content;
+      return { content: [{ type: "text" as const, text: `${check.name} exited ${result.code}${result.timedOut ? " (timed out)" : ""}\n${body}` }], details: undefined };
     },
   };
 }

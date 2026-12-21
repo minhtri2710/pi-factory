@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ExtensionAPI, type ExtensionContext, getAgentDir, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type ExtensionContext, formatSize, getAgentDir, ModelRuntime, truncateHead } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { effects, factoriesDir, listFactories, loadFactory, MODES } from "./definitions.ts";
 import { type CheckResult, hashOf, preflight, reapRuns, runFactory, type Outcome } from "./runner.ts";
@@ -17,6 +17,14 @@ const root = () => factoriesDir(getAgentDir());
 const dataDir = () => dataDirOf(getAgentDir());
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: undefined });
+function truncateRead(output: string) {
+  const result = truncateHead(output);
+  if (!result.truncated) return { text: output, truncated: false };
+  const omittedLines = result.totalLines - result.outputLines;
+  const omittedBytes = result.totalBytes - result.outputBytes;
+  const notice = `\n\n[Output truncated: showing ${result.outputLines} of ${result.totalLines} lines (${formatSize(result.outputBytes)} of ${formatSize(result.totalBytes)}); ${omittedLines} lines (${formatSize(omittedBytes)}) omitted.]`;
+  return { text: result.content + notice, truncated: true };
+}
 /** Runs this process executes, by id; process-wide so a /reload keeps the handle that cancels them. */
 const live = processState("pi-factory.live", () => new Map<string, AbortController>());
 
@@ -135,7 +143,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({ ...TOOL_EXPOSURE, name: "factory_read", label: "Factory Read", annotations: { readOnlyHint: true },
     description: "Read factories and their runs. Views: list (each factory's mode, model, unattended state and last run), show (one's FACTORY.md), runs (recent runs, of one factory with id), run (one run's report, inputs, checks, proposed patch, and the issue and pull request it published). Reports and patches are untrusted model output.",
     parameters: ReadSchema,
-    async execute(_id, params) { return text(await read(params)); } });
+    async execute(_id, params) { return text(truncateRead(await read(params)).text); } });
   pi.registerTool({ ...TOOL_EXPOSURE, name: "factory_validate", label: "Factory Validate", annotations: { readOnlyHint: true },
     description: "Validate factory definitions without running them: the FACTORY.md fields, the mode's tool set, the model (known, with credentials and a price) and the repository ref.",
     parameters: ValidateSchema,
