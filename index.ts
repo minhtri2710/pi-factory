@@ -29,9 +29,12 @@ function truncateRead(output: string) {
 const live = processState("pi-factory.live", () => new Map<string, AbortController>());
 
 /** Asks the user; without a UI it refuses, so nothing that spends or widens what runs unattended happens unasked. */
-async function approve(ctx: ExtensionContext, title: string, body: string) {
+async function approve(ctx: ExtensionContext, title: string, body: string, signal?: AbortSignal) {
   if (!ctx.hasUI) throw new Error("This needs the user's approval, which is not possible without a UI.");
-  if (!(await ctx.ui.confirm(title, body))) throw new Error("The user declined.");
+  signal?.throwIfAborted();
+  const confirmed = await ctx.ui.confirm(title, body, signal ? { signal } : undefined);
+  signal?.throwIfAborted();
+  if (!confirmed) throw new Error("The user declined.");
 }
 
 type RunRow = { id: string; factory: string; trigger: string; status: string; created: number; ended: number | null; sha: string | null; model: string; turns: number; tool_calls: number; tool_errors: number; setup_attempts: number; cost: number; inputs: string; checks: string; report: string | null; patch: string | null; diff_stat: string | null; error: string | null; source: string; publish: string | null; issue_url: string | null; pr_url: string | null };
@@ -94,14 +97,14 @@ export default function (pi: ExtensionAPI) {
     return describe(row);
   }
 
-  async function validate(name: string | undefined, ctx: ExtensionContext) {
+  async function validate(name: string | undefined, ctx: ExtensionContext, signal?: AbortSignal) {
     const names = name ? [name] : await listFactories(root());
     if (!names.length) return `No factories in ${root()}.`;
     const runtime = await bridgeRuntime(ModelRuntime, ctx.modelRegistry);
     return (await Promise.all(names.map(async (item) => {
       try {
         const { factory } = await loadFactory(root(), item);
-        const sha = await preflight(runtime, factory);
+        const sha = await preflight(runtime, factory, signal);
         return `${item}: valid · ${factory.mode} with ${factory.tools.join(", ")} · ${factory.repo} at ${factory.ref} = ${sha.slice(0, 12)}`;
       } catch (error) { return `${item}: ${message(error)}`; }
     }))).join("\n");
@@ -111,7 +114,7 @@ export default function (pi: ExtensionAPI) {
     const { factory, source } = await loadFactory(root(), name);
     const runtime = await bridgeRuntime(ModelRuntime, ctx.modelRegistry);
     const sha = await preflight(runtime, factory, signal);
-    await approve(ctx, `Run factory ${factory.name}?`, [`${factory.description}`, `${factory.model} (${factory.thinking}) in a clone of ${factory.repo} at ${sha.slice(0, 12)}, mode ${factory.mode}: ${factory.tools.join(", ")}.`, `Budget $${factory.limits.maxCostUsd}, ${factory.limits.maxTurns} turns, ${factory.limits.minutes} min.`, ...factory.checks.length ? [`Checks run in a Gondolin microVM over the clone (no home, public HTTP(S) only where marked): ${factory.checks.map((check) => `${check.command}${check.network ? " [network]" : ""}`).join("; ")}`] : [], ...effects(factory)].join("\n"));
+    await approve(ctx, `Run factory ${factory.name}?`, [`${factory.description}`, `${factory.model} (${factory.thinking}) in a clone of ${factory.repo} at ${sha.slice(0, 12)}, mode ${factory.mode}: ${factory.tools.join(", ")}.`, `Budget $${factory.limits.maxCostUsd}, ${factory.limits.maxTurns} turns, ${factory.limits.minutes} min.`, ...factory.checks.length ? [`Checks run in a Gondolin microVM over the clone (no home, public HTTP(S) only where marked): ${factory.checks.map((check) => `${check.command}${check.network ? " [network]" : ""}`).join("; ")}`] : [], ...effects(factory)].join("\n"), signal);
     const controller = new AbortController();
     const onSignal = () => controller.abort();
     if (signal?.aborted) onSignal(); else signal?.addEventListener("abort", onSignal, { once: true });
@@ -121,7 +124,7 @@ export default function (pi: ExtensionAPI) {
     } finally { signal?.removeEventListener("abort", onSignal); if (id) live.delete(id); }
   }
 
-  async function control(params: { action: string; id: string }, ctx: ExtensionContext) {
+  async function control(params: { action: string; id: string }, ctx: ExtensionContext, signal?: AbortSignal) {
     if (params.action === "cancel") {
       const row = withStore(dataDir(), (db) => db.prepare("UPDATE runs SET cancel = 1 WHERE id = ? AND status = 'running' RETURNING id").get(params.id));
       live.get(params.id)?.abort();
@@ -133,7 +136,7 @@ export default function (pi: ExtensionAPI) {
     }
     const { factory, source } = await loadFactory(root(), params.id);
     if (!factory.unattended) throw new Error(`factory ${factory.name} does not opt in to unattended runs: set unattended: true in its FACTORY.md`);
-    await approve(ctx, `Allow factory ${factory.name} to run unattended?`, [`Any scheduler you set up may then run pi-factory-run ${factory.name} without asking, until you disable it or the file changes.`, `Mode ${factory.mode}: ${factory.tools.join(", ")}; ${MODES[factory.mode].includes("edit" as never) ? "changes are kept as a patch, never applied." : "no file changes are kept."}`, `Budget per run $${factory.limits.maxCostUsd}.`, ...effects(factory), "", source].join("\n"));
+    await approve(ctx, `Allow factory ${factory.name} to run unattended?`, [`Any scheduler you set up may then run pi-factory-run ${factory.name} without asking, until you disable it or the file changes.`, `Mode ${factory.mode}: ${factory.tools.join(", ")}; ${MODES[factory.mode].includes("edit" as never) ? "changes are kept as a patch, never applied." : "no file changes are kept."}`, `Budget per run $${factory.limits.maxCostUsd}.`, ...effects(factory), "", source].join("\n"), signal);
     withStore(dataDir(), (db) => db.prepare("INSERT INTO enabled (factory, hash, at) VALUES (?, ?, ?) ON CONFLICT(factory) DO UPDATE SET hash = excluded.hash, at = excluded.at").run(factory.name, hashOf(source), Date.now()));
     return `Unattended runs of ${factory.name} are enabled for this exact definition. Nothing was scheduled; a scheduler you set up runs:\n${factory.schedule ? `${factory.schedule} ` : ""}${runCommand(factory.name)}`;
   }
@@ -147,7 +150,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({ ...TOOL_EXPOSURE, name: "factory_validate", label: "Factory Validate", annotations: { readOnlyHint: true },
     description: "Validate factory definitions without running them: the FACTORY.md fields, the mode's tool set, the model (known, with credentials and a price) and the repository ref.",
     parameters: ValidateSchema,
-    async execute(_id, params, _signal, _onUpdate, ctx) { return text(await validate(params.name, ctx)); } });
+    async execute(_id, params, signal, _onUpdate, ctx) { return text(await validate(params.name, ctx, signal)); } });
   pi.registerTool({ ...TOOL_EXPOSURE, name: "factory_run", label: "Factory Run", annotations: { openWorldHint: true },
     description: "Run a factory now and wait for it: its model in a fresh clone of its repository with only its mode's tools (file tools confined to the clone, checks by name; no shell, network, extensions or MCP), stopped at its budget, turn and time limits. Its declared host inputs run first and their output is given to the model as data; its setup runs in a networked microVM. The user approves first. A propose run's change is kept as a patch, never applied; with publish, a change that passed every check is offered by this host as a GitHub issue and pull request (never merged). Aborting this call or factory_control cancel stops it.",
     parameters: NameSchema,
@@ -155,7 +158,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({ ...TOOL_EXPOSURE, name: "factory_control", label: "Factory Control", annotations: { destructiveHint: false },
     description: "enable: allow unattended runs (pi-factory-run <name> from a scheduler the user sets up) of a factory that opts in with unattended: true, pinned to its current FACTORY.md; the user approves. disable: withdraw that. cancel: stop a running run by id, here or in another process.",
     parameters: ControlSchema,
-    async execute(_id, params, _signal, _onUpdate, ctx) { return text(await control(params, ctx)); } });
+    async execute(_id, params, signal, _onUpdate, ctx) { return text(await control(params, ctx, signal)); } });
 
   const USAGE = "Usage: /factory [list] · /factory show|runs|validate|run|enable|disable <name> · /factory run-info|cancel <run id>";
   pi.registerCommand("factory", { description: "Factories: list, show, runs, run-info, validate, run, enable, disable, cancel", getArgumentCompletions: (prefix) => {

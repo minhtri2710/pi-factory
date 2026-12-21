@@ -112,6 +112,7 @@ function removeReaped(dataDir: string, workRoot: string, reaped: Reaped[]) {
  * Returns the commit.
  */
 export async function preflight(runtime: ModelRuntime, factory: Factory, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const problems: string[] = [];
   const model = runtimeModel(runtime, factory.model);
   if (!model) problems.push(`model ${factory.model} is not known`);
@@ -121,7 +122,9 @@ export async function preflight(runtime: ModelRuntime, factory: Factory, signal?
   }
   const unconfined = factory.checks.length ? await sandboxProblem() : undefined;
   if (unconfined) problems.push(`its checks cannot run: ${unconfined}`);
-  const resolved = await run("git", ["-C", factory.repo, "rev-parse", "--verify", "--quiet", "--end-of-options", `${factory.ref}^{commit}`], { cwd: tmpdir(), signal, timeoutMs: 30_000 }).catch((error) => ({ code: 1, output: message(error), timedOut: false }));
+  signal?.throwIfAborted();
+  const resolved = await run("git", ["-C", factory.repo, "rev-parse", "--verify", "--quiet", "--end-of-options", `${factory.ref}^{commit}`], { cwd: tmpdir(), signal, timeoutMs: 30_000 }).catch((error) => { if (signal?.aborted) throw error; return { code: 1, output: message(error), timedOut: false }; });
+  signal?.throwIfAborted();
   const sha = resolved.output.trim();
   if (resolved.code !== 0 || !/^[0-9a-f]{40}$/.test(sha)) problems.push(`${factory.repo} does not resolve ${factory.ref} to a commit`);
   if (problems.length) throw new Error(`factory ${factory.name} cannot run:\n- ${problems.join("\n- ")}`);
