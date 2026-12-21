@@ -42,6 +42,9 @@ test("FACTORY.md: the mode decides the tools, and unknown or unsafe settings are
   for (const [fields, error] of bad) assert.throws(() => parseFactory("f", front(fields)), error, fields);
   assert.throws(() => parseFactory("f", "no frontmatter"), /must start with ---/);
   assert.throws(() => parseFactory("Bad", front(OBSERVE)), /lowercase/);
+  assert.equal(parseFactory("bom", "\uFEFF" + front(OBSERVE)).mode, "observe");
+  assert.equal(parseFactory("crlf", front(OBSERVE).replace(/\n/g, "\r\n")).mode, "observe");
+  assert.equal(parseFactory("cr", front(OBSERVE).replace(/\n/g, "\r")).mode, "observe");
 });
 
 /**
