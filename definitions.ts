@@ -53,7 +53,8 @@ const whole = (value: unknown, field: string, min: number, max: number, fallback
 export function parseFactory(name: string, source: string): Factory {
   if (!NAME.test(name)) throw new Error(`factory ${name}: the directory name must be lowercase letters, digits and dashes`);
   try {
-    const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(source);
+    const normalized = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+    const match = /^---\n([\s\S]*?)\n---(?:\n|$)([\s\S]*)$/.exec(normalized);
     if (!match) throw new Error("FACTORY.md must start with --- YAML frontmatter ---");
     const meta = parse(match[1]!) ?? {};
     if (!isMap(meta)) throw new Error("the frontmatter must be a mapping");

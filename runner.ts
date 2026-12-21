@@ -3,8 +3,8 @@ import { lstatSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import type { Api, Model, Usage } from "@earendil-works/pi-ai";
-import { createAgentSession, createBashToolDefinition, createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition, createExtensionRuntime, type ModelRuntime, SessionManager, SettingsManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { StringEnum, type Api, type Model, type Usage } from "@earendil-works/pi-ai";
+import { createAgentSession, createBashToolDefinition, createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition, createExtensionRuntime, formatSize, type ModelRuntime, SessionManager, SettingsManager, type ToolDefinition, truncateTail } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { budgetedStream } from "@minhtri2710/pi-durable-shared/budget";
 import { git, run } from "@minhtri2710/pi-durable-shared/command";
@@ -112,6 +112,7 @@ function removeReaped(dataDir: string, workRoot: string, reaped: Reaped[]) {
  * Returns the commit.
  */
 export async function preflight(runtime: ModelRuntime, factory: Factory, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const problems: string[] = [];
   const model = runtimeModel(runtime, factory.model);
   if (!model) problems.push(`model ${factory.model} is not known`);
@@ -121,7 +122,9 @@ export async function preflight(runtime: ModelRuntime, factory: Factory, signal?
   }
   const unconfined = factory.checks.length ? await sandboxProblem() : undefined;
   if (unconfined) problems.push(`its checks cannot run: ${unconfined}`);
-  const resolved = await run("git", ["-C", factory.repo, "rev-parse", "--verify", "--quiet", "--end-of-options", `${factory.ref}^{commit}`], { cwd: tmpdir(), signal, timeoutMs: 30_000 }).catch((error) => ({ code: 1, output: message(error), timedOut: false }));
+  signal?.throwIfAborted();
+  const resolved = await run("git", ["-C", factory.repo, "rev-parse", "--verify", "--quiet", "--end-of-options", `${factory.ref}^{commit}`], { cwd: tmpdir(), signal, timeoutMs: 30_000 }).catch((error) => { if (signal?.aborted) throw error; return { code: 1, output: message(error), timedOut: false }; });
+  signal?.throwIfAborted();
   const sha = resolved.output.trim();
   if (resolved.code !== 0 || !/^[0-9a-f]{40}$/.test(sha)) problems.push(`${factory.repo} does not resolve ${factory.ref} to a commit`);
   if (problems.length) throw new Error(`factory ${factory.name} cannot run:\n- ${problems.join("\n- ")}`);
@@ -255,12 +258,16 @@ function checkTool(factory: Factory, boxes: Boxes): ToolDefinition<any, any> {
   return {
     name: "run_check", label: "Run Check",
     description: `Run one of this factory's checks in the workspace and get its exit code and the end of its output. Checks: ${factory.checks.map((check) => `${check.name} (${check.command})`).join("; ")}.`,
-    parameters: Type.Object({ name: Type.Union(names.map((name) => Type.Literal(name))) }),
+    parameters: Type.Object({ name: Type.Unsafe<string>(StringEnum(names)) }),
     async execute(_id, params: { name: string }, signal) {
       const check = factory.checks.find((item) => item.name === params.name);
       if (!check) throw new Error(`no check ${params.name}`);
       const result = await runCheck(factory, check, boxes, signal);
-      return { content: [{ type: "text" as const, text: `${check.name} exited ${result.code}${result.timedOut ? " (timed out)" : ""}\n${result.output.slice(-4000)}` }], details: undefined };
+      const tail = truncateTail(result.output, { maxLines: 200, maxBytes: 4000 });
+      const body = tail.truncated
+        ? `[output truncated to last ${tail.outputLines} of ${tail.totalLines} lines (${formatSize(tail.outputBytes)} of ${formatSize(tail.totalBytes)})]\n${tail.content}`
+        : tail.content;
+      return { content: [{ type: "text" as const, text: `${check.name} exited ${result.code}${result.timedOut ? " (timed out)" : ""}\n${body}` }], details: undefined };
     },
   };
 }
