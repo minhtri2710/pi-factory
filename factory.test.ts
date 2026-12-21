@@ -229,19 +229,23 @@ test("budget, turn limit, a model without price, and a cancel stored by another 
       let id = "";
       // The check runs in the run's clone: a marker it writes there is the event that its microVM is up and the check is
       // running, so the cancel below reaches a run busy in its check, whatever the load on the host.
-      let checkRunning!: () => void;
-      const inCheck = new Promise<void>((resolve) => { checkRunning = resolve; });
       const running = runFactory({ ...t.deps, onStart: (started) => { id = started; } }, factoryOf(t.repo, "\nchecks: [{ name: slow, command: touch check-running && sleep 30 }]", "verify"), "S", "manual");
-      const watch = (async () => {
-        // The clone is <work>/pi-factory-*/repo, and only it is writable from the check's microVM.
-        while (!(await readdir(t.work)).some((dir) => existsSync(join(t.work, dir, "repo", "check-running")))) await new Promise((resolve) => setTimeout(resolve, 10));
-        checkRunning();
-      })();
-      await inCheck;
+      // The clone is <work>/pi-factory-*/repo, and only it is writable from the check's microVM.
+      const marker = async () => (await readdir(t.work)).some((dir) => existsSync(join(t.work, dir, "repo", "check-running")));
+      let watching = true;
+      const inCheck = (async () => { while (watching && !(await marker())) await new Promise((resolve) => setTimeout(resolve, 10)); })();
+      // A run that ends before its check runs (an error) must fail here with its outcome, not leave the watcher waiting.
+      await Promise.race([
+        inCheck,
+        running.then(
+          (outcome) => { throw new Error(`the run ended ${outcome.status} before its check started${outcome.error ? `: ${outcome.error}` : ""}`); },
+          (error: unknown) => { throw new Error(`the run failed before its check started: ${error instanceof Error ? error.message : String(error)}`); },
+        ),
+        new Promise<never>((_resolve, reject) => { const timer = setTimeout(() => reject(new Error("the check did not start within 60 s")), 60_000); timer.unref?.(); }),
+      ]).finally(() => { watching = false; });
       const started = Date.now();
       withStore(t.data, (db) => db.prepare("UPDATE runs SET cancel = 1 WHERE id = ?").run(id));
       const outcome = await running;
-      await watch;
       assert.equal(outcome.status, "cancelled");
       assert.ok(Date.now() - started < 5000, "the check's sleep was killed");
     });
