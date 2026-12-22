@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { headlessRuntime, runUnattended } from "./unattended.ts";
+import { usePiModules } from "@minhtri2710/pi-durable-shared/pi-modules";
 
 /**
  * pi-factory-run <factory>: one unattended run, for a scheduler a person sets up (nothing here installs one). Exits 0
@@ -11,6 +10,9 @@ if (!name || rest.length) { console.error("Usage: pi-factory-run <factory>"); pr
 const controller = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => controller.abort());
 try {
+  usePiModules();
+  const { getAgentDir } = await import("@earendil-works/pi-coding-agent");
+  const { headlessRuntime, runUnattended } = await import("./unattended.ts");
   const agentDir = getAgentDir();
   const outcome = await runUnattended(agentDir, name, { runtime: await headlessRuntime(agentDir), onProgress: (line) => console.error(line) }, controller.signal);
   console.log(`${outcome.id} ${outcome.status} $${outcome.costUsd.toFixed(4)}${outcome.error ? ` · ${outcome.error}` : ""}`);

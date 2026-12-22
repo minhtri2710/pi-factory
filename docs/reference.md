@@ -74,7 +74,7 @@ Any `gh` or `git` failure stops publishing there; the run keeps its patch and re
 
 Set `unattended: true`, then `/factory enable <name>` and approve. This allows that exact file only; after any edit, enable it again.
 
-Pi prints the command for your scheduler. The installed copy needs `npm install --legacy-peer-deps` before that command works.
+Pi prints the command for your scheduler. It uses the Pi you have installed; if Pi is in an unusual place, put the folder of the `pi` command on the scheduler's `PATH`.
 
 ## Sandbox
 

@@ -62,6 +62,6 @@ The project must be a git repository with a commit. In Pi, type `/factory run to
 
 - **A run spends model quota.** One request can go slightly over the limit.
 - **Checks run in a small virtual machine**, which needs a Mac with Apple silicon, or 64-bit Intel or AMD Linux with KVM. Where it cannot start, `verify` and `propose` runs are refused.
-- **Nothing is scheduled for you.** For unattended runs, first run `npm install --legacy-peer-deps` in `~/.pi/agent/git/github.com/minhtri2710/pi-factory`; without it the scheduler command fails.
+- **Nothing is scheduled for you.** `/factory enable` prints the command to give to your own scheduler.
 
 Every setting, publishing, unattended runs and isolation are in the [reference](docs/reference.md).
