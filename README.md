@@ -51,6 +51,7 @@ The project must be a git repository with a commit. In Pi, type `/factory run to
 | Type | What it does |
 | --- | --- |
 | `/factory` | List your factories |
+| `/factory show <name>` | Read one definition |
 | `/factory validate <name>` | Check a definition without running it |
 | `/factory run <name>` | Run it now |
 | `/factory runs <name>`, `/factory run-info <id>` | History and results |
@@ -60,7 +61,7 @@ The project must be a git repository with a commit. In Pi, type `/factory run to
 ## Good to know
 
 - **A run spends model quota.** One request can go slightly over the limit.
-- **Checks run in a small virtual machine**, documented for Macs with Apple chips. Where it cannot start, `verify` and `propose` runs are refused.
+- **Checks run in a small virtual machine**, which needs a Mac with Apple silicon, or 64-bit Intel or AMD Linux with KVM. Where it cannot start, `verify` and `propose` runs are refused.
 - **Nothing is scheduled for you.** For unattended runs, first run `npm install --legacy-peer-deps` in `~/.pi/agent/git/github.com/minhtri2710/pi-factory`; without it the scheduler command fails.
 
-Every setting, publishing, unattended runs and isolation is in the [reference](docs/reference.md).
+Every setting, publishing, unattended runs and isolation are in the [reference](docs/reference.md).

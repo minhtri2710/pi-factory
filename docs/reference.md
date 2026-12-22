@@ -33,7 +33,7 @@ An example of the last three:
 ```yaml
 inputs:            # host programs run before the model; argv, no shell, absolute program path
   - name: tools
-    argv: [/usr/bin/env, node, /path/to/pi-evals/tools-report.ts, --period, 7d, --tools, a,b]
+    argv: [/usr/bin/env, node, /path/to/pi-evals/tools-report.ts, --period, 7d, --tools, "a,b"]
 setup: [npm install --legacy-peer-deps]   # in a microVM over the clone, with public HTTP(S), before the agent
 publish:           # mode propose only
   repo: owner/name
@@ -80,7 +80,7 @@ Pi prints the command for your scheduler. The installed copy needs `npm install 
 
 Checks (the `run_check` tool and the checks after a run) run in Gondolin microVMs (small virtual machines) that see only the run's clone (writable, its git metadata read-only) and a per-run scratch directory holding HOME (TMPDIR is the VM's own tmpfs), none of your home, environment or the host's loopback. A check gets public HTTP(S) only when it sets `network: true`, in a VM of its own; the others share an offline VM.
 
-Gondolin needs macOS on Apple silicon (krun) and builds a guest image with git into `~/.cache/pi-durable-shared/gondolin` on first use, fetched from the Alpine mirror. Where a VM cannot start, a factory with checks is refused before it runs; one without checks needs no VM.
+Gondolin needs a Mac with Apple silicon, or 64-bit Intel or AMD Linux with KVM. It builds a guest image with git into `~/.cache/pi-durable-shared/gondolin` on first use, fetched from the Alpine mirror. Where a VM cannot start, a factory with checks is refused before it runs; one without checks needs no VM.
 
 ## Budget
 
@@ -97,7 +97,7 @@ Overshoot that remains, and its bound:
 - A provider-reported billed cost (OpenRouter) above the catalog price: the difference.
 - Providers that enforce a minimum output cap (OpenAI Responses: 16 tokens) stay under the 256-token floor.
 
-So one request can overshoot by about its own input share beyond the estimate. For a model without a catalog price (`allowUnpriced`), nothing is capped.
+So one request can overshoot by about its own input share beyond the estimate. A model without a catalog price is refused before the run.
 
 ## Run history
 
