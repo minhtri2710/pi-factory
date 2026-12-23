@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -151,6 +152,20 @@ test("/factory run returns once the run is approved, so /factory cancel can stop
     await until(() => e.notes.length === 3);
     assert.match(e.notes[1]!, /^Cancelling audit-/);
     assert.match(e.notes[2]!, /· cancelled ·/);
+  } finally { await e.done(); }
+});
+
+test("session_shutdown other than a reload cancels a run and waits until its files are gone and it is stored", async () => {
+  const e = await load({ hasUI: true });
+  try {
+    const model = waitingModel(e);
+    await e.commands.factory.handler("run audit", e.ctx);
+    await model.asked;
+    const workspace = stored(e).workspace_path!;
+    assert.ok(existsSync(workspace));
+    await e.handlers.session_shutdown({ reason: "quit" });
+    assert.equal(stored(e).status, "cancelled");
+    assert.equal(existsSync(workspace), false);
   } finally { await e.done(); }
 });
 

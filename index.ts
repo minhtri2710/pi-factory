@@ -26,8 +26,17 @@ function truncateRead(output: string) {
   const notice = `\n\n[Output truncated: showing ${result.outputLines} of ${result.totalLines} lines (${formatSize(result.outputBytes)} of ${formatSize(result.totalBytes)}); ${omittedLines} lines (${formatSize(omittedBytes)}) omitted.]`;
   return { text: result.content + notice, truncated: true };
 }
-/** Runs this process executes, by id; process-wide so a /reload keeps the handle that cancels them. */
-const live = processState("pi-factory.live", () => new Map<string, AbortController>());
+/** Runs this process executes, by id; process-wide so a /reload keeps the handle that cancels them. `ended` resolves when a run is stored. */
+const live = processState("pi-factory.live", () => new Map<string, { controller: AbortController; ended: Promise<void> }>());
+/** How long leaving a session waits for its cancelled runs to stop their VMs and remove their files. */
+const SHUTDOWN_MS = 5000;
+/** Cancels every run of this process and waits until each has removed its files and is stored, at most SHUTDOWN_MS. */
+async function endRuns() {
+  const ended = [...live.values()].map((run) => { run.controller.abort(); return run.ended; });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([Promise.all(ended), new Promise((resolve) => { timer = setTimeout(resolve, SHUTDOWN_MS); })]);
+  clearTimeout(timer);
+}
 
 type Use = (pi: ExtensionAPI, ctx: ExtensionContext) => void;
 /** The instance a /reload put in place of the last one (`next`), and, while the reload is under way, what is kept for it. */
@@ -294,17 +303,18 @@ export default function (pi: ExtensionAPI) {
       const controller = new AbortController();
       const onSignal = () => controller.abort();
       if (signal?.aborted) onSignal(); else signal?.addEventListener("abort", onSignal, { once: true });
-      let id: string | undefined;
+      let id: string | undefined, onEnded!: () => void;
+      const ended = new Promise<void>((resolve) => { onEnded = resolve; });
       try {
-        return await runFactory({ dataDir: dataDir(), runtime, report: spend(ctx), onProgress, onStart: (started) => { id = started; live.set(started, controller); } }, factory, source, "manual", controller.signal);
-      } finally { signal?.removeEventListener("abort", onSignal); if (id) live.delete(id); }
+        return await runFactory({ dataDir: dataDir(), runtime, report: spend(ctx), onProgress, onStart: (started) => { id = started; live.set(started, { controller, ended }); } }, factory, source, "manual", controller.signal);
+      } finally { signal?.removeEventListener("abort", onSignal); if (id) live.delete(id); onEnded(); }
     };
   }
 
   async function control(params: { action: "enable" | "disable" | "cancel"; id: string }, ctx: ExtensionContext, signal?: AbortSignal) {
     if (params.action === "cancel") {
       const row = withStore(dataDir(), (db) => db.prepare("UPDATE runs SET cancel = 1 WHERE id = ? AND status = 'running' RETURNING id").get(params.id));
-      live.get(params.id)?.abort();
+      live.get(params.id)?.controller.abort();
       const textOut = row ? `Cancelling ${params.id}.` : `No running factory run ${params.id}.`;
       return { text: textOut, data: { action: "cancel" as const, id: params.id, ok: Boolean(row), message: textOut } };
     }
@@ -402,8 +412,8 @@ export default function (pi: ExtensionAPI) {
     reloaded.waiting = undefined;
     for (const use of waiting) reach(pi, ctx, use);
   });
-  pi.on("session_shutdown", (event) => {
+  pi.on("session_shutdown", async (event) => {
     if (event.reason === "reload") { reloaded.waiting = []; return; }
-    for (const controller of live.values()) controller.abort();
+    await endRuns();
   });
 }
