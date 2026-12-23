@@ -117,7 +117,13 @@ export function parseFactory(name: string, source: string): Factory {
         return label;
       });
       const sensitivePaths = list(raw.sensitivePaths, "publish.sensitivePaths", 50).map((path, index) => {
-        if (typeof path !== "string" || !path || path.length > 500 || isAbsolute(path) || path.split("/").some((part) => part === ".." || part === ".")) throw new Error(`publish.sensitivePaths[${index}] must be a relative path inside the repository`);
+        if (
+          typeof path !== "string" ||
+          !path ||
+          path.length > 500 ||
+          isAbsolute(path) ||
+          path.split("/").some((part) => part === ".." || part === "."))
+          throw new Error(`publish.sensitivePaths[${index}] must be a relative path inside the repository`);
         return path.replace(/\/+$/, "");
       });
       publish = { repo: raw.repo, base, labels, sensitivePaths };
@@ -127,7 +133,13 @@ export function parseFactory(name: string, source: string): Factory {
     for (const key of Object.keys(meta.limits)) if (!LIMIT_FIELDS.includes(key)) throw new Error(`unknown field limits.${key}`);
     const cost = meta.limits.maxCostUsd;
     if (typeof cost !== "number" || !(cost >= 0.01 && cost <= 100)) throw new Error("limits.maxCostUsd must be a number from 0.01 to 100");
-    const limits = { maxCostUsd: cost, maxTurns: whole(meta.limits.maxTurns, "limits.maxTurns", 1, 200, 40), minutes: whole(meta.limits.minutes, "limits.minutes", 1, 240, 30), checkMinutes: whole(meta.limits.checkMinutes, "limits.checkMinutes", 1, 60, 10), setupMinutes: whole(meta.limits.setupMinutes, "limits.setupMinutes", 1, 60, 20) };
+    const limits = {
+      maxCostUsd: cost,
+      maxTurns: whole(meta.limits.maxTurns, "limits.maxTurns", 1, 200, 40),
+      minutes: whole(meta.limits.minutes, "limits.minutes", 1, 240, 30),
+      checkMinutes: whole(meta.limits.checkMinutes, "limits.checkMinutes", 1, 60, 10),
+      setupMinutes: whole(meta.limits.setupMinutes, "limits.setupMinutes", 1, 60, 20)
+    };
     if (meta.unattended !== undefined && typeof meta.unattended !== "boolean") throw new Error("unattended must be true or false");
     const unattended = meta.unattended === true;
     let schedule: string | undefined;
@@ -137,7 +149,24 @@ export function parseFactory(name: string, source: string): Factory {
       if (fields.length !== 5 || !fields.every((field) => CRON_FIELD.test(field))) throw new Error("schedule must be a five-field cron expression");
       if (!unattended) throw new Error("schedule needs unattended: true");
     }
-    return { name, description: text(meta.description, "description", 300), repo, ref, mode, model, thinking: thinking as Factory["thinking"], tools, checks, inputs, setup, ...(publish ? { publish } : {}), prompt, unattended, ...(schedule ? { schedule } : {}), limits };
+    return {
+      name,
+      description: text(meta.description, "description", 300),
+      repo,
+      ref,
+      mode,
+      model,
+      thinking: thinking as Factory["thinking"],
+      tools,
+      checks,
+      inputs,
+      setup,
+      ...(publish ? { publish } : {}),
+      prompt,
+      unattended,
+      ...(schedule ? { schedule } : {}),
+      limits
+    };
   } catch (error) { throw new Error(`factory ${name}: ${error instanceof Error ? error.message : String(error)}`); }
 }
 
@@ -152,9 +181,24 @@ function list(value: unknown, field: string, max: number): unknown[] {
 /** What a run does beyond its model and tools, for the approval prompts: host inputs, networked setup, and publishing. */
 export function effects(factory: Factory) {
   return [
-    ...factory.inputs.length ? [`Before the model, runs on this host (not sandboxed, your environment), output given to the model and kept with the run${factory.publish ? " and put in the public issue" : ""}: ${factory.inputs.map((input) => input.argv.join(" ")).join("; ")}`] : [],
-    ...factory.setup.length ? [`Setup in a microVM over the clone with public HTTP(S), before the agent, all commands within ${factory.limits.setupMinutes} min per attempt, at most ${SETUP_ATTEMPTS} attempts each in a fresh microVM (up to ${SETUP_ATTEMPTS * factory.limits.setupMinutes} min): ${factory.setup.join("; ")}`] : [],
-    ...factory.publish ? [`When the run is done with a change and every check passes, this host may open an issue and a pull request on ${factory.publish.repo} (branch factory/<run id> into ${factory.publish.base}) with gh; at most one open pull request per factory; it never pushes to ${factory.publish.base} or merges.`] : [],
+    ...factory.inputs.length
+      ? [
+          `Before the model, runs on this host (not sandboxed, your environment), output given to the model and kept with\
+ the run${factory.publish ? " and put in the public issue" : ""}: ${factory.inputs.map((input) => input.argv.join(" ")).join("; ")}`
+        ]
+      : [],
+    ...factory.setup.length
+      ? [
+          `Setup in a microVM over the clone with public HTTP(S), before the agent, all commands within ${factory.limits
+            .setupMinutes} min per attempt, at most ${SETUP_ATTEMPTS} attempts each in a fresh microVM (up to ${SETUP_ATTEMPTS * factory.limits.setupMinutes} min): ${factory.setup.join("; ")}`
+        ]
+      : [],
+    ...factory.publish
+      ? [
+          `When the run is done with a change and every check passes, this host may open an issue and a pull request on ${
+            factory.publish.repo} (branch factory/<run id> into ${factory.publish.base}) with gh; at most one open pull request per factory; it never pushes to ${factory.publish.base} or merges.`
+        ]
+      : [],
   ];
 }
 

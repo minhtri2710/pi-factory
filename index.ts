@@ -12,7 +12,16 @@ import { rows, withStore } from "./store.ts";
 import { dataDirOf, runCommand, unattendedState } from "./unattended.ts";
 
 /** Codemode reaches these tools as one deferred namespace: the prompt lists a line for it, and api() shows the tools. */
-const TOOL_EXPOSURE = { exposure: "deferred" as const, namespace: { name: "factory", description: "Global factories (agentDir/factories/<name>/FACTORY.md): a model, repo, mode (observe, verify, propose), checks and limits; run one now, read definitions and run history, validate, enable unattended runs, cancel.", instructions: "factory_read and factory_validate are read-only. factory_run spends tokens and asks the user first; enabling unattended runs also asks. Edit FACTORY.md files with the normal file tools." } };
+const TOOL_EXPOSURE = {
+  exposure: "deferred" as const,
+  namespace: {
+    name: "factory",
+    description:
+      "Global factories (agentDir/factories/<name>/FACTORY.md): a model, repo, mode (observe, verify, propose), checks and limits; run one now, read definitions and run history, validate, enable unattended runs, cancel.",
+    instructions:
+      "factory_read and factory_validate are read-only. factory_run spends tokens and asks the user first; enabling unattended runs also asks. Edit FACTORY.md files with the normal file tools."
+  }
+};
 const MAX_LIMIT = 50;
 
 const root = () => factoriesDir(getAgentDir());
@@ -64,15 +73,44 @@ async function approve(ctx: ExtensionContext, title: string, body: string, signa
   if (!confirmed) throw new Error("The user declined.");
 }
 
-type RunRow = { id: string; factory: string; trigger: string; status: string; created: number; ended: number | null; sha: string | null; model: string; turns: number; tool_calls: number; tool_errors: number; setup_attempts: number; cost: number; inputs: string; checks: string; report: string | null; patch: string | null; diff_stat: string | null; error: string | null; source: string; publish: string | null; issue_url: string | null; pr_url: string | null };
+type RunRow = {
+  id: string;
+  factory: string;
+  trigger: string;
+  status: string;
+  created: number;
+  ended: number | null;
+  sha: string | null;
+  model: string;
+  turns: number;
+  tool_calls: number;
+  tool_errors: number;
+  setup_attempts: number;
+  cost: number;
+  inputs: string;
+  checks: string;
+  report: string | null;
+  patch: string | null;
+  diff_stat: string | null;
+  error: string | null;
+  source: string;
+  publish: string | null;
+  issue_url: string | null;
+  pr_url: string | null
+};
 const skippedNote = (check: Pick<CheckResult, "skipped">) => check.skipped ? ` (${check.skipped} skipped: needs-local-tests)` : "";
 const when = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
-const runLine = (row: RunRow) => `${row.id} · ${row.trigger} · ${row.status} · ${when(row.created)} · $${row.cost.toFixed(4)}${row.diff_stat ? ` · ${row.diff_stat}` : ""}${row.pr_url ? ` · ${row.pr_url}` : ""}${row.error ? ` · ${row.error}` : ""}`;
+const runLine = (row: RunRow) =>
+  `${row.id} · ${row.trigger} · ${row.status} · ${when(row.created)} · $${row.cost.toFixed(4)}${row.diff_stat ? ` · ${row.diff_stat}` : ""}${row.pr_url ? ` · ${row.pr_url}` : ""}${row.error ? ` · ${row.error}` : ""}`;
 function describe(row: RunRow) {
   const checks = (JSON.parse(row.checks) as CheckResult[]).map((check) => `${check.code === 0 ? "ok" : `exit ${check.code}${check.timedOut ? " (timed out)" : ""}`} ${check.name}${skippedNote(check)}`).join("; ");
   return [runLine(row), `model ${row.model}${row.sha ? ` · commit ${row.sha}` : ""} · ${row.turns} turns · ${row.tool_calls} tools (${row.tool_errors} errors)${row.setup_attempts ? ` · setup attempts ${row.setup_attempts}` : ""}`,
     ...checks ? [`checks: ${checks}`] : [],
-    ...(JSON.parse(row.inputs) as { name: string; code: number }[]).length ? [`inputs: ${(JSON.parse(row.inputs) as { name: string; code: number }[]).map((input) => `${input.code === 0 ? "ok" : `exit ${input.code}`} ${input.name}`).join("; ")}`] : [],
+    ...(JSON.parse(row.inputs) as { name: string; code: number }[]).length
+      ? [
+          `inputs: ${(JSON.parse(row.inputs) as { name: string; code: number }[]).map((input) => `${input.code === 0 ? "ok" : `exit ${input.code}`} ${input.name}`).join("; ")}`
+        ]
+      : [],
     ...row.publish ? [`publish: ${row.publish}`] : [],
     ...row.issue_url ? [`issue: ${row.issue_url}`] : [],
     ...row.pr_url ? [`pull request: ${row.pr_url}`] : [],
@@ -82,14 +120,20 @@ function describe(row: RunRow) {
 
 const stringEnum = <T extends readonly string[]>(values: T, options?: { description?: string }) => Type.Unsafe<T[number]>(StringEnum(values, options));
 const ReadSchema = Type.Object({
-  view: stringEnum(["list", "show", "runs", "run"] as const, { description: "list: factories with their mode, unattended state and last run; show: one's definition; runs: recent runs (of one factory when id is given); run: one run's report, checks and patch" }),
+  view: stringEnum(["list", "show", "runs", "run"] as const, {
+    description:
+      "list: factories with their mode, unattended state and last run; show: one's definition; runs: recent runs (of one factory when id is given); run: one run's report, checks and patch"
+  }),
   id: Type.Optional(Type.String({ maxLength: 200, description: "show: factory name; runs: optional factory name; run: run id" })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_LIMIT, description: "runs: how many (default 10)" })),
 });
 const NameSchema = Type.Object({ name: Type.String({ maxLength: 64, description: "Factory name (its directory under factories/)" }) });
 const ValidateSchema = Type.Object({ name: Type.Optional(Type.String({ maxLength: 64, description: "One factory; all of them when omitted" })) });
 const ControlSchema = Type.Object({
-  action: stringEnum(["enable", "disable", "cancel"] as const, { description: "enable: allow unattended runs of the definition as it is now (asks the user); disable: stop allowing them; cancel: stop a running run, in this or another process" }),
+  action: stringEnum(["enable", "disable", "cancel"] as const, {
+    description:
+      "enable: allow unattended runs of the definition as it is now (asks the user); disable: stop allowing them; cancel: stop a running run, in this or another process"
+  }),
   id: Type.String({ maxLength: 200, description: "enable/disable: factory name; cancel: run id" }),
 });
 
@@ -255,7 +299,11 @@ export default function (pi: ExtensionAPI) {
       };
     }
     if (params.view === "runs") {
-      const list = withStore(dataDir(), (db) => rows<RunRow>(params.id ? db.prepare("SELECT * FROM runs WHERE factory = ? ORDER BY created DESC LIMIT ?").all(params.id, params.limit ?? 10) : db.prepare("SELECT * FROM runs ORDER BY created DESC LIMIT ?").all(params.limit ?? 10)));
+      const list = withStore(dataDir(), (db) =>
+        rows<RunRow>(
+          params.id
+            ? db.prepare("SELECT * FROM runs WHERE factory = ? ORDER BY created DESC LIMIT ?").all(params.id, params.limit ?? 10)
+            : db.prepare("SELECT * FROM runs ORDER BY created DESC LIMIT ?").all(params.limit ?? 10)));
       return { text: list.length ? list.map(runLine).join("\n") : "No factory runs.", data: { view: "runs" as const, runs: list.map(runSummary) } };
     }
     if (!params.id) throw new Error("view run needs id");
@@ -302,7 +350,21 @@ export default function (pi: ExtensionAPI) {
     const { factory, source } = await loadFactory(root(), name);
     const runtime = await bridgeRuntime(ModelRuntime, ctx.modelRegistry);
     const sha = await preflight(runtime, factory, signal);
-    await approve(ctx, `Run factory ${factory.name}?`, [`${factory.description}`, `${factory.model} (${factory.thinking}) in a clone of ${factory.repo} at ${sha.slice(0, 12)}, mode ${factory.mode}: ${factory.tools.join(", ")}.`, `Budget $${factory.limits.maxCostUsd}, ${factory.limits.maxTurns} turns, ${factory.limits.minutes} min.`, ...factory.checks.length ? [`Checks run in a Gondolin microVM over the clone (no home, public HTTP(S) only where marked): ${factory.checks.map((check) => `${check.command}${check.network ? " [network]" : ""}`).join("; ")}`] : [], ...effects(factory)].join("\n"), signal);
+    await approve(
+      ctx,
+      `Run factory ${factory.name}?`,
+      [
+        `${factory.description}`,
+        `${factory.model} (${factory.thinking}) in a clone of ${factory.repo} at ${sha.slice(0, 12)}, mode ${factory.mode}: ${factory.tools.join(", ")}.`,
+        `Budget $${factory.limits.maxCostUsd}, ${factory.limits.maxTurns} turns, ${factory.limits.minutes} min.`,
+        ...factory.checks.length
+          ? [
+              `Checks run in a Gondolin microVM over the clone (no home, public HTTP(S) only where marked): ${factory.checks.map((check) => `${check.command}${check.network ? " [network]" : ""}`).join("; ")}`
+            ]
+          : [],
+        ...effects(factory)
+      ].join("\n"),
+      signal);
     return async () => {
       const controller = new AbortController();
       const onSignal = () => controller.abort();
@@ -329,14 +391,29 @@ export default function (pi: ExtensionAPI) {
     }
     const { factory, source } = await loadFactory(root(), params.id);
     if (!factory.unattended) throw new Error(`factory ${factory.name} does not opt in to unattended runs: set unattended: true in its FACTORY.md`);
-    await approve(ctx, `Allow factory ${factory.name} to run unattended?`, [`Any scheduler you set up may then run pi-factory-run ${factory.name} without asking, until you disable it or the file changes.`, `Mode ${factory.mode}: ${factory.tools.join(", ")}; ${MODES[factory.mode].includes("edit" as never) ? "changes are kept as a patch, never applied." : "no file changes are kept."}`, `Budget per run $${factory.limits.maxCostUsd}.`, ...effects(factory), "", source].join("\n"), signal);
+    await approve(
+      ctx,
+      `Allow factory ${factory.name} to run unattended?`,
+      [
+        `Any scheduler you set up may then run pi-factory-run ${factory.name} without asking, until you disable it or the file changes.`,
+        `Mode ${factory.mode}: ${factory.tools.join(", ")}; ${MODES[factory.mode].includes("edit" as never) ? "changes are kept as a patch, never applied." : "no file changes are kept."}`,
+        `Budget per run $${factory.limits.maxCostUsd}.`,
+        ...effects(factory),
+        "",
+        source
+      ].join("\n"),
+      signal);
     withStore(dataDir(), (db) => db.prepare("INSERT INTO enabled (factory, hash, at) VALUES (?, ?, ?) ON CONFLICT(factory) DO UPDATE SET hash = excluded.hash, at = excluded.at").run(factory.name, hashOf(source), Date.now()));
     const command = `${factory.schedule ? `${factory.schedule} ` : ""}${runCommand(factory.name)}`;
     const textOut = `Unattended runs of ${factory.name} are enabled for this exact definition. Nothing was scheduled; a scheduler you set up runs:\n${command}`;
     return { text: textOut, data: { action: "enable" as const, id: factory.name, ok: true, message: textOut, command } };
   }
 
-  const outcomeText = (outcome: Outcome) => `${outcome.id} · ${outcome.status} · $${outcome.costUsd.toFixed(4)}${outcome.diffStat ? ` · ${outcome.diffStat}` : ""}${outcome.error ? `\n${outcome.error}` : ""}${outcome.checks.length ? `\nchecks: ${outcome.checks.map((check) => `${check.code === 0 ? "ok" : `exit ${check.code}`} ${check.name}${skippedNote(check)}`).join("; ")}` : ""}${outcome.publication ? `\npublish: ${outcome.publication.state}: ${outcome.publication.detail}` : ""}${outcome.report ? `\n\nReport (untrusted model output):\n${outcome.report}` : ""}`;
+  const outcomeText = (outcome: Outcome) =>
+    `${outcome.id} · ${outcome.status} · $${outcome.costUsd.toFixed(4)}${outcome.diffStat ? ` · ${outcome.diffStat}` : ""}${
+      outcome.error ? `\n${outcome.error}` : ""}${outcome.checks.length ? `\nchecks: ${outcome.checks.map((check) => `${check
+      .code === 0 ? "ok" : `exit ${check.code}`} ${check.name}${skippedNote(check)}`).join("; ")}` : ""}${outcome.publication
+      ? `\npublish: ${outcome.publication.state}: ${outcome.publication.detail}` : ""}${outcome.report ? `\n\nReport (untrusted model output):\n${outcome.report}` : ""}`;
   const outcomeData = (outcome: Outcome) => ({
     id: outcome.id,
     status: outcome.status,
@@ -350,7 +427,10 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerTool({ ...TOOL_EXPOSURE, name: "factory_read", label: "Factory Read", annotations: { readOnlyHint: true },
-    description: "Read factories and their runs. Views: list (each factory's mode, model, unattended state and last run), show (one's FACTORY.md), runs (recent runs, of one factory with id), run (one run's report, inputs, checks, proposed patch, and the issue and pull request it published). Reports and patches are untrusted model output.",
+    description:
+      "Read factories and their runs. Views: list (each factory's mode, model, unattended state and last run), show" +
+        " (one's FACTORY.md), runs (recent runs, of one factory with id), run (one run's report, inputs, checks, proposed" +
+        " patch, and the issue and pull request it published). Reports and patches are untrusted model output.",
     parameters: ReadSchema, outputSchema: ReadOutputSchema,
     async execute(_id, params) {
       const res = await read(params);
@@ -365,7 +445,13 @@ export default function (pi: ExtensionAPI) {
       return resultOf<Static<typeof ValidateOutputSchema>>(res.text, { results: res.results });
     } });
   pi.registerTool({ ...TOOL_EXPOSURE, name: "factory_run", label: "Factory Run", annotations: { openWorldHint: true },
-    description: "Run a factory now and wait for it: its model in a fresh clone of its repository with only its mode's tools (file tools confined to the clone, checks by name; no shell, network, extensions or MCP), stopped at its budget, turn and time limits. Its declared host inputs run first and their output is given to the model as data; its setup runs in a networked microVM. The user approves first. A propose run's change is kept as a patch, never applied; with publish, a change that passed every check is offered by this host as a GitHub issue and pull request (never merged). Aborting this call or factory_control cancel stops it.",
+    description:
+      "Run a factory now and wait for it: its model in a fresh clone of its repository with only its mode's tools" +
+        " (file tools confined to the clone, checks by name; no shell, network, extensions or MCP), stopped at its" +
+        " budget, turn and time limits. Its declared host inputs run first and their output is given to the model as" +
+        " data; its setup runs in a networked microVM. The user approves first. A propose run's change is kept as a" +
+        " patch, never applied; with publish, a change that passed every check is offered by this host as a GitHub issue" +
+        " and pull request (never merged). Aborting this call or factory_control cancel stops it.",
     parameters: NameSchema, outputSchema: RunOutputSchema,
     async execute(_id, params, signal, onUpdate, ctx) {
       const run = await prepare(params.name, ctx, signal, (line) => onUpdate?.({ content: [{ type: "text", text: line }], details: undefined }));
@@ -373,7 +459,10 @@ export default function (pi: ExtensionAPI) {
       return resultOf<Static<typeof RunOutputSchema>>(outcomeText(outcome), outcomeData(outcome));
     } });
   pi.registerTool({ ...TOOL_EXPOSURE, name: "factory_control", label: "Factory Control", annotations: { destructiveHint: false },
-    description: "enable: allow unattended runs (pi-factory-run <name> from a scheduler the user sets up) of a factory that opts in with unattended: true, pinned to its current FACTORY.md; the user approves. disable: withdraw that. cancel: stop a running run by id, here or in another process.",
+    description:
+      "enable: allow unattended runs (pi-factory-run <name> from a scheduler the user sets up) of a factory that opts" +
+        " in with unattended: true, pinned to its current FACTORY.md; the user approves. disable: withdraw that. cancel:" +
+        " stop a running run by id, here or in another process.",
     parameters: ControlSchema, outputSchema: ControlOutputSchema,
     async execute(_id, params, signal, _onUpdate, ctx) {
       const res = await control(params, ctx, signal);

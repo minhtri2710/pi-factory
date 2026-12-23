@@ -5,7 +5,23 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir, uptime } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { StringEnum, type Api, type Model, type Usage } from "@earendil-works/pi-ai";
-import { createAgentSession, createBashToolDefinition, createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition, createExtensionRuntime, formatSize, type ModelRuntime, SessionManager, SettingsManager, type ToolDefinition, truncateTail } from "@earendil-works/pi-coding-agent";
+import {
+  createAgentSession,
+  createBashToolDefinition,
+  createEditToolDefinition,
+  createFindToolDefinition,
+  createGrepToolDefinition,
+  createLsToolDefinition,
+  createReadToolDefinition,
+  createWriteToolDefinition,
+  createExtensionRuntime,
+  formatSize,
+  type ModelRuntime,
+  SessionManager,
+  SettingsManager,
+  type ToolDefinition,
+  truncateTail
+} from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { budgetedStream } from "@minhtri2710/pi-durable-shared/budget";
 import { git, run } from "@minhtri2710/pi-durable-shared/command";
@@ -134,7 +150,14 @@ export async function preflight(runtime: ModelRuntime, factory: Factory, signal?
   const unconfined = factory.checks.length ? await sandboxProblem() : undefined;
   if (unconfined) problems.push(`its checks cannot run: ${unconfined}`);
   signal?.throwIfAborted();
-  const resolved = await run("git", ["-C", factory.repo, "rev-parse", "--verify", "--quiet", "--end-of-options", `${factory.ref}^{commit}`], { cwd: tmpdir(), signal, timeoutMs: 30_000 }).catch((error) => { if (signal?.aborted) throw error; return { code: 1, output: message(error), timedOut: false }; });
+  const resolved = await run(
+    "git",
+    ["-C", factory.repo, "rev-parse", "--verify", "--quiet", "--end-of-options", `${factory.ref}^{commit}`],
+    { cwd: tmpdir(), signal, timeoutMs: 30_000 }
+  ).catch((error) => {
+    if (signal?.aborted) throw error;
+    return { code: 1, output: message(error), timedOut: false };
+  });
   signal?.throwIfAborted();
   const sha = resolved.output.trim();
   if (resolved.code !== 0 || !/^[0-9a-f]{40}$/.test(sha)) problems.push(`${factory.repo} does not resolve ${factory.ref} to a commit`);
@@ -306,7 +329,9 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
       const reaped = reapRunsInDb(db, isLive);
       const running = db.prepare("SELECT id FROM runs WHERE factory = ? AND status = 'running'").get(factory.name) as { id: string } | undefined;
       if (running) throw new Error(`factory ${factory.name} is already running (${running.id})`);
-      db.prepare("INSERT INTO runs (id, factory, trigger, status, created, updated, pid, source, model, phase) VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, 'preflight')").run(id, factory.name, trigger, started, started, process.pid, source, factory.model);
+      db.prepare(
+        "INSERT INTO runs (id, factory, trigger, status, created, updated, pid, source, model, phase) VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, 'preflight')"
+      ).run(id, factory.name, trigger, started, started, process.pid, source, factory.model);
       db.exec("COMMIT");
       return reaped;
     } catch (error) {
@@ -366,7 +391,18 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
     const made = boxes = open();
     const custom = factory.tools.map((name) => FILE_TOOLS.includes(name) ? confinedTool(TOOL_BUILDERS, name, made.offline) : checkTool(factory, made));
     const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: true, maxRetries: 2 }, cacheWarming: "off" } as Parameters<typeof SettingsManager.inMemory>[0]);
-    const { session } = await createAgentSession({ cwd: clone, agentDir, model, thinkingLevel: factory.thinking, modelRuntime: deps.runtime, resourceLoader: emptyLoader(createExtensionRuntime), tools: factory.tools, customTools: custom, sessionManager: SessionManager.inMemory(clone), settingsManager });
+    const { session } = await createAgentSession({
+      cwd: clone,
+      agentDir,
+      model,
+      thinkingLevel: factory.thinking,
+      modelRuntime: deps.runtime,
+      resourceLoader: emptyLoader(createExtensionRuntime),
+      tools: factory.tools,
+      customTools: custom,
+      sessionManager: SessionManager.inMemory(clone),
+      settingsManager
+    });
     try {
       const extra = session.getAllTools().map((tool) => tool.name).filter((name) => !factory.tools.includes(name));
       if (extra.length) throw new Error(`the session offers tools the factory does not allow: ${extra.join(", ")}`);
@@ -402,7 +438,10 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
       diffStat = (await git(workspace, workspaceGit(ws, ["diff", "--cached", "--shortstat", "HEAD"]), controller.signal)).trim() || "no changes";
       if (factory.mode === "propose" && diffStat !== "no changes") {
         // diff-index, not diff: the user's diff settings (external tool, prefixes, color, context) would make a patch git apply refuses.
-        const diff = await run("git", workspaceGit(ws, ["diff-index", "--cached", "--patch", "--binary", "--no-ext-diff", "--no-textconv", "HEAD"]), { cwd: workspace, signal: controller.signal, timeoutMs: 120_000, maxBytes: MAX_PATCH + 1 });
+        const diff = await run(
+          "git",
+          workspaceGit(ws, ["diff-index", "--cached", "--patch", "--binary", "--no-ext-diff", "--no-textconv", "HEAD"]),
+          { cwd: workspace, signal: controller.signal, timeoutMs: 120_000, maxBytes: MAX_PATCH + 1 });
         if (diff.output.length > MAX_PATCH) error ??= `the change is over ${MAX_PATCH} bytes; only its summary is kept`;
         else patch = diff.output;
       } else if (factory.mode !== "propose" && diffStat !== "no changes") error ??= `mode ${factory.mode} changed files (${diffStat}); the change was discarded`;
@@ -428,7 +467,21 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
       publication = status !== "done" ? { state: "skipped", detail: `the run ended ${status}` }
         : !patch ? { state: "skipped", detail: "no change to publish" }
         : failed.length ? { state: "skipped", detail: `checks failed: ${failed.join(", ")}` }
-        : await publishRun({ id, factory, publish: factory.publish, ws, dir: workspace, sha, costUsd: usage.cost.total, checks, diffStat: diffStat!, report, inputs, remote: (deps.remoteOf ?? githubRemote)(factory.publish.repo), signal: controller.signal });
+        : await publishRun({
+              id,
+              factory,
+              publish: factory.publish,
+              ws,
+              dir: workspace,
+              sha,
+              costUsd: usage.cost.total,
+              checks,
+              diffStat: diffStat!,
+              report,
+              inputs,
+              remote: (deps.remoteOf ?? githubRemote)(factory.publish.repo),
+              signal: controller.signal
+            });
       deps.onProgress?.(`${id}: publish ${publication.state}: ${publication.detail}`);
     }
   } catch (cause) {
@@ -443,7 +496,13 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
     activeRuns.delete(id);
   }
   const now = Date.now();
-  withStore(deps.dataDir, (db) => db.prepare("UPDATE runs SET status = ?, ended = ?, updated = ?, workspace_path = ?, turns = ?, tool_calls = ?, tool_errors = ?, setup_attempts = ?, input = ?, output = ?, cache_read = ?, cache_write = ?, cost = ?, cost_input = ?, cost_output = ?, cost_cache_read = ?, cost_cache_write = ?, inputs = ?, checks = ?, report = ?, patch = ?, diff_stat = ?, error = ?, publish = ?, issue_url = ?, pr_url = ? WHERE id = ?")
-    .run(status!, now, now, workspaceRemoved ? null : (workspace ?? null), turns, toolCalls, toolErrors, setupAttempts, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, usage.cost.total, usage.cost.input, usage.cost.output, usage.cost.cacheRead, usage.cost.cacheWrite, JSON.stringify(inputs), JSON.stringify(checks), report ?? null, patch ?? null, diffStat ?? null, error ?? null, publication ? `${publication.state}: ${publication.detail}` : null, publication?.issueUrl ?? null, publication?.prUrl ?? null, id));
+  withStore(deps.dataDir, (db) => db.prepare("UPDATE runs SET status = ?, ended = ?, updated = ?, workspace_path = ?, turns = ?, tool_calls = ?, tool_errors" +
+    " = ?, setup_attempts = ?, input = ?, output = ?, cache_read = ?, cache_write = ?, cost = ?, cost_input = ?," +
+    " cost_output = ?, cost_cache_read = ?, cost_cache_write = ?, inputs = ?, checks = ?, report = ?, patch = ?," +
+    " diff_stat = ?, error = ?, publish = ?, issue_url = ?, pr_url = ? WHERE id = ?")
+    .run(status!, now, now, workspaceRemoved ? null : (workspace ?? null), turns, toolCalls, toolErrors, setupAttempts,
+      usage.input, usage.output, usage.cacheRead, usage.cacheWrite, usage.cost.total, usage.cost.input, usage.cost.output,
+      usage.cost.cacheRead, usage.cost.cacheWrite, JSON.stringify(inputs), JSON.stringify(checks), report ?? null, patch ?? null,
+      diffStat ?? null, error ?? null, publication ? `${publication.state}: ${publication.detail}` : null, publication?.issueUrl ?? null, publication?.prUrl ?? null, id));
   return { id, status: status!, costUsd: usage.cost.total, setupAttempts, checks, ...(report ? { report } : {}), ...(diffStat ? { diffStat } : {}), ...(error ? { error } : {}), ...(publication ? { publication } : {}) };
 }

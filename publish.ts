@@ -6,7 +6,21 @@ import type { Factory, Publish } from "./definitions.ts";
 
 /** What a run published: `state` says why it stopped where it did; the URLs are what exists on GitHub. */
 export type Publication = { state: "published" | "pending review" | "skipped" | "failed"; detail: string; issueUrl?: string; prUrl?: string };
-export type PublishRun = { id: string; factory: Factory; publish: Publish; ws: Workspace; dir: string; sha: string; costUsd: number; checks: { name: string; code: number; timedOut: boolean; skipped: number; skippedTests: string[] }[]; diffStat: string; report?: string; inputs: { name: string; output: string }[]; remote: string; signal?: AbortSignal };
+export type PublishRun = {
+  id: string;
+  factory: Factory;
+  publish: Publish;
+  ws: Workspace;
+  dir: string;
+  sha: string;
+  costUsd: number;
+  checks: { name: string; code: number; timedOut: boolean; skipped: number; skippedTests: string[] }[];
+  diffStat: string;
+  report?: string;
+  inputs: { name: string; output: string }[];
+  remote: string;
+  signal?: AbortSignal
+};
 
 const MAX_BODY = 60_000, GH_MS = 120_000;
 const clip = (value: string, max: number) => value.length > max ? `${value.slice(0, max - 1)}…` : value;
@@ -66,11 +80,30 @@ export async function publishRun(r: PublishRun): Promise<Publication> {
     const existing = new Set((await gh(["label", "list", "--repo", publish.repo, "--limit", "1000", "--json", "name", "--jq", ".[].name"], signal)).split("\n").map((line) => line.trim()));
     for (const label of labels) if (!existing.has(label)) await gh(["label", "create", label, "--repo", publish.repo, "--description", LABEL_DESCRIPTIONS[label] ?? "Proposed by pi-factory"], signal);
     const title = clip(`pi-factory ${factory.name}: proposal from run ${id}`, 200);
-    await gitIn(r, ["-c", "user.name=pi-factory", "-c", "user.email=pi-factory@users.noreply.github.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", title, "-m", `Run ${id} of factory ${factory.name} on ${r.sha}.`]);
+    await gitIn(r, [
+      "-c",
+      "user.name=pi-factory",
+      "-c",
+      "user.email=pi-factory@users.noreply.github.com",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "--quiet",
+      "--no-verify",
+      "-m",
+      title,
+      "-m",
+      `Run ${id} of factory ${factory.name} on ${r.sha}.`
+    ]);
     await gitIn(r, ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "push", "--quiet", "--no-verify", r.remote, `HEAD:refs/heads/${branch}`]);
     const checks = r.checks.map((check) => `- ${check.code === 0 && !check.timedOut ? "pass" : "FAIL"} \`${check.name}\`${check.skipped ? `, ${check.skipped} skipped` : ""}`).join("\n");
     // Test names come from the agent-edited tree, so they are fenced like other model-controlled text.
-    const skippedSection = skipped.length ? [`## Skipped in the sandbox (needs-local-tests)\nThese tests did not run in the sandbox; run them on a host before merging.\n\n${skipped.map((check) => `\`${check.name}\`: ${check.skipped} skipped\n${fenced(check.skippedTests.join("\n") || "(names not reported)")}`).join("\n\n")}`] : [];
+    const skippedSection = skipped.length
+      ? [
+          `## Skipped in the sandbox (needs-local-tests)\nThese tests did not run in the sandbox; run them on a host\
+ before merging.\n\n${skipped.map((check) => `\`${check.name}\`: ${check.skipped} skipped\n${fenced(check.skippedTests.join("\n") || "(names not reported)")}`).join("\n\n")}`
+        ]
+      : [];
     const issueBody = clip([
       `Factory \`${factory.name}\` run \`${id}\` on ${r.sha} · model ${factory.model} · cost $${r.costUsd.toFixed(4)}`,
       "## Signal", ...r.inputs.length ? r.inputs.map((input) => `Input \`${input.name}\`:\n${fenced(clip(input.output, 20_000))}`) : ["No inputs."],
@@ -81,7 +114,17 @@ export async function publishRun(r: PublishRun): Promise<Publication> {
     const labelArgs = labels.flatMap((label) => ["--label", label]);
     const issue = urlIn(await gh(["issue", "create", "--repo", publish.repo, "--title", title, "--body-file", issueFile, ...labelArgs], signal), publish.repo, "issues");
     issueUrl = issue.url;
-    await writeFile(prFile, clip([`Fixes #${issue.number}`, `Proposed by pi-factory \`${factory.name}\`, run \`${id}\` on ${r.sha}, cost $${r.costUsd.toFixed(4)}. Review before merging; the change and its report are model output.`, `## Checks\n${checks}`, ...skippedSection, `## Diffstat\n${r.diffStat}`].join("\n\n"), MAX_BODY));
+    await writeFile(
+      prFile,
+      clip(
+        [
+          `Fixes #${issue.number}`,
+          `Proposed by pi-factory \`${factory.name}\`, run \`${id}\` on ${r.sha}, cost $${r.costUsd.toFixed(4)}. Review before merging; the change and its report are model output.`,
+          `## Checks\n${checks}`,
+          ...skippedSection,
+          `## Diffstat\n${r.diffStat}`
+        ].join("\n\n"),
+        MAX_BODY));
     prUrl = urlIn(await gh(["pr", "create", "--repo", publish.repo, "--base", publish.base, "--head", branch, "--title", title, "--body-file", prFile, ...labelArgs], signal), publish.repo, "pull").url;
     return { state: "published", detail: `issue ${issueUrl}, pull request ${prUrl}`, issueUrl, prUrl };
   } catch (error) {
