@@ -257,6 +257,33 @@ test("what the final checks write is not in the patch, and does not fail a verif
   } finally { await rm(s.root, { recursive: true, force: true }); }
 });
 
+test("the final checks see the change unstaged, as run_check does, and only the agent's change is published", vm, async () => {
+  const s = await setup();
+  const gh = await fakeGh(s.root);
+  try {
+    const run = async (command: string, content: string) => {
+      let seen = "";
+      s.faux.setResponses([
+        fauxAssistantMessage([fauxToolCall("write", { path: "a.txt", content }), fauxToolCall("write", { path: "b.txt", content: "new\n" })], { stopReason: "toolUse" }),
+        fauxAssistantMessage([fauxToolCall("run_check", { name: "t" })], { stopReason: "toolUse" }),
+        (context: any) => { seen = JSON.stringify(context.messages.at(-1).content); return fauxAssistantMessage("Changed a.txt."); },
+      ]);
+      const outcome = await runFactory({ ...s.deps, remoteOf: () => gh.remote }, factoryOf(s.repo, "\nchecks: [{ name: t, command: " + JSON.stringify(command) + " }]\npublish: { repo: o/r }", "propose"), "S", "manual");
+      return { outcome, code: Number(/t exited (\d+)/.exec(seen)?.[1]) };
+    };
+    const bad = await run("git diff --check", "one   \n");
+    assert.notEqual(bad.code, 0);
+    assert.deepEqual([bad.outcome.checks[0]!.code, bad.outcome.publication], [bad.code, { state: "skipped", detail: "checks failed: t" }]);
+    assert.deepEqual(await gh.calls(), []);
+    // HOME outlives the VMs, so the check writes only when it runs again, after the agent.
+    const good = await run("test \"$(git diff --name-only)\" = a.txt && test \"$(git status --porcelain b.txt)\" = '?? b.txt' && if test -e $HOME/ran; then echo junk > junk.txt; echo more >> a.txt; else touch $HOME/ran; fi", "two\n");
+    assert.deepEqual([good.code, good.outcome.checks[0]!.code, good.outcome.publication!.state], [0, 0, "published"], JSON.stringify(good.outcome));
+    const pushed = (...args: string[]) => execFileSync("git", ["--git-dir", gh.remote, ...args], { encoding: "utf8" });
+    assert.equal(pushed("diff", "--name-only", "factory/" + good.outcome.id + "^", "factory/" + good.outcome.id), "a.txt\nb.txt\n");
+    assert.equal(pushed("show", "factory/" + good.outcome.id + ":a.txt"), "two\n");
+  } finally { gh.restore(); await rm(s.root, { recursive: true, force: true }); }
+});
+
 test("budget, turn limit, a model without price, and a cancel stored by another process each stop a run", async (context) => {
   const s = await setup(0.6);
   try {

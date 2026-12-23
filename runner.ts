@@ -406,6 +406,9 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
         if (diff.output.length > MAX_PATCH) error ??= `the change is over ${MAX_PATCH} bytes; only its summary is kept`;
         else patch = diff.output;
       } else if (factory.mode !== "propose" && diffStat !== "no changes") error ??= `mode ${factory.mode} changed files (${diffStat}); the change was discarded`;
+      // The checks see the change unstaged, as run_check does; the tree keeps it for publishRun, apart from what they write.
+      const tree = (await git(workspace, workspaceGit(ws, ["write-tree"]), controller.signal)).trim();
+      await git(workspace, workspaceGit(ws, ["reset", "--quiet"]), controller.signal);
       boxes = open();
       if (factory.checks.length) checkpointRun(deps.dataDir, id, { phase: "checks" });
       for (const check of factory.checks) {
@@ -416,6 +419,7 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
       }
       // Ends whatever the checks left running before host git reads the workspace.
       await Promise.all([boxes.offline.close(), boxes.online.close()]);
+      await git(workspace, workspaceGit(ws, ["read-tree", tree]), controller.signal);
     }
     status = stop ?? (error ? "error" : "done");
     if (factory.publish) {

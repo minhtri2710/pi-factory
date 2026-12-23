@@ -66,7 +66,7 @@ The checks then run offline over what setup installed.
 
 ## What the patch holds
 
-The patch is every change in the run's clone when the agent finishes, except files the repository ignores. The checks that run after the agent come later, so what they write (reports, coverage, snapshots) is not in it.
+The patch is every change in the run's clone when the agent finishes, except files the repository ignores. The checks that run after the agent come later, so what they write (reports, coverage, snapshots) is not in it. They see the change as uncommitted and unstaged, as the agent's `run_check` does, so `git diff` in a check shows it (new files are untracked).
 
 A check the agent runs itself with `run_check` works in the same clone: a file it leaves there is part of the change, and in `verify` mode it fails the run as a changed file. Put such files in the project's `.gitignore`.
 
