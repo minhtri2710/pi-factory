@@ -64,6 +64,12 @@ When every attempt fails the run stops before the model with each attempt's exit
 
 The checks then run offline over what setup installed.
 
+## What the patch holds
+
+The patch is every change in the run's clone when the agent finishes, except files the repository ignores. The checks that run after the agent come later, so what they write (reports, coverage, snapshots) is not in it.
+
+A check the agent runs itself with `run_check` works in the same clone: a file it leaves there is part of the change, and in `verify` mode it fails the run as a changed file. Put such files in the project's `.gitignore`.
+
 ## Publishing
 
 `publish`: after a run that ended `done` with a change and every check passing (not timed out), this host, never the agent, offers it with the authenticated `gh` CLI. If a pull request labelled `pi-factory:<name>` is open, nothing is published and the run records "pending review".

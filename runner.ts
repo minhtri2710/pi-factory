@@ -276,8 +276,8 @@ function checkTool(factory: Factory, boxes: Boxes): ToolDefinition<any, any> {
  * Runs a factory once: a fresh clone of its repository at the resolved commit (no remote, hooks off), an SDK session with
  * no extensions, skills or context files and exactly the factory's tools, each file tool confined to the clone and each check run in a Gondolin microVM. The
  * session's tool set is checked before the prompt; any tool beyond the factory's fails the run. The run stops at the
- * budget, turn and time limits, on `signal`, or when another process stores a cancel. Then the harness runs every
- * declared check; a propose run keeps its change as a patch. Before the session, the factory's host inputs run (their
+ * budget, turn and time limits, on `signal`, or when another process stores a cancel. Then a propose
+ * run's change is kept as a patch, and after that the harness runs every declared check, so what those write is not in it. Before the session, the factory's host inputs run (their
  * output goes into the prompt as data) and its setup runs in a networked microVM over the clone. A propose run with
  * publish whose change passed every check is offered on GitHub by publishRun, from the host. The clone is removed; the
  * run's record holds the outcome.
@@ -351,7 +351,8 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
       if (dirty) throw new Error(`setup changed files the repository tracks or does not ignore, which would end up in the patch: ${dirty.split("\n").slice(0, 5).join(", ")}`);
     }
     checkpointRun(deps.dataDir, id, { phase: "agent" });
-    const made = boxes = { offline: new Sandbox(ws, { network: false }), online: new Sandbox(ws, { network: true }) };
+    const open = (): Boxes => ({ offline: new Sandbox(ws, { network: false }), online: new Sandbox(ws, { network: true }) });
+    const made = boxes = open();
     const custom = factory.tools.map((name) => FILE_TOOLS.includes(name) ? confinedTool(TOOL_BUILDERS, name, made.offline) : checkTool(factory, made));
     const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: true, maxRetries: 2 }, cacheWarming: "off" } as Parameters<typeof SettingsManager.inMemory>[0]);
     const { session } = await createAgentSession({ cwd: clone, agentDir, model, thinkingLevel: factory.thinking, modelRuntime: deps.runtime, resourceLoader: emptyLoader(createExtensionRuntime), tools: factory.tools, customTools: custom, sessionManager: SessionManager.inMemory(clone), settingsManager });
@@ -384,14 +385,7 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
     } finally { session.dispose(); }
     error ??= turnError;
     if (stop !== "cancelled") {
-      if (factory.checks.length) checkpointRun(deps.dataDir, id, { phase: "checks" });
-      for (const check of factory.checks) {
-        deps.onProgress?.(`${id}: check ${check.name}`);
-        const skips = skipCounter();
-        const result = await runCheck(factory, check, boxes, controller.signal, (data) => skips.push(data));
-        checks.push({ name: check.name, code: result.code, timedOut: result.timedOut, output: result.output.slice(-2000), ...skips.done() });
-      }
-      // Ends whatever the checks left running before host git reads the workspace.
+      // Ends whatever the agent's checks left running before host git reads the workspace; the checks below get fresh VMs.
       await Promise.all([boxes.offline.close(), boxes.online.close()]);
       await git(workspace, workspaceGit(ws, ["add", "-A"]), controller.signal);
       diffStat = (await git(workspace, workspaceGit(ws, ["diff", "--cached", "--shortstat", "HEAD"]), controller.signal)).trim() || "no changes";
@@ -401,6 +395,16 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
         if (diff.output.length > MAX_PATCH) error ??= `the change is over ${MAX_PATCH} bytes; only its summary is kept`;
         else patch = diff.output;
       } else if (factory.mode !== "propose" && diffStat !== "no changes") error ??= `mode ${factory.mode} changed files (${diffStat}); the change was discarded`;
+      boxes = open();
+      if (factory.checks.length) checkpointRun(deps.dataDir, id, { phase: "checks" });
+      for (const check of factory.checks) {
+        deps.onProgress?.(`${id}: check ${check.name}`);
+        const skips = skipCounter();
+        const result = await runCheck(factory, check, boxes, controller.signal, (data) => skips.push(data));
+        checks.push({ name: check.name, code: result.code, timedOut: result.timedOut, output: result.output.slice(-2000), ...skips.done() });
+      }
+      // Ends whatever the checks left running before host git reads the workspace.
+      await Promise.all([boxes.offline.close(), boxes.online.close()]);
     }
     status = stop ?? (error ? "error" : "done");
     if (factory.publish) {

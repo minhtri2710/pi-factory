@@ -180,7 +180,7 @@ test("checks run sandboxed: no writes outside the clone or to its .git, no home 
     ];
     const fields = "\nchecks:\n" + checks.map(([name, command]) => `  - name: ${name}\n    command: ${JSON.stringify(command)}\n`).join("") + `  - name: https-allowed\n    command: ${JSON.stringify(fetch)}\n    network: true\n  - name: loopback-allowed\n    command: ${JSON.stringify(t.connect)}\n    network: true\n`;
     const outcome = await runFactory(s.deps, factoryOf(s.repo, fields, "verify"), "S", "manual");
-    assert.equal(outcome.status, "error", "the verify run's normal check left built.txt, which verify mode discards");
+    assert.equal(outcome.status, "done", outcome.error);
     assert.deepEqual(outcome.checks.map((check) => [check.name, check.code === 0]), [["normal", true], ["write-out", false], ["read-key", false], ["env", true], ["git-config", false], ["net", false], ["https", false], ["https-allowed", true], ["loopback-allowed", false]], JSON.stringify(outcome.checks));
     assert.match(outcome.checks[1]!.output, /can't create/);
     assert.equal(existsSync(t.outside), false);
@@ -237,6 +237,23 @@ test("the patch applies whatever the user's git diff settings are", vm, async ()
     if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = before;
     await rm(s.root, { recursive: true, force: true });
   }
+});
+
+test("what the final checks write is not in the patch, and does not fail a verify run", vm, async () => {
+  const s = await setup();
+  try {
+    const checks = "\nchecks: [{ name: t, command: echo x > junit.xml }]";
+    s.faux.setResponses([fauxAssistantMessage([fauxToolCall("write", { path: "b.txt", content: "two\n" })], { stopReason: "toolUse" }), fauxAssistantMessage("Added b.txt."), fauxAssistantMessage("Looked.")]);
+    const proposed = await runFactory(s.deps, factoryOf(s.repo, checks, "propose"), "S", "manual");
+    assert.match(row(s.data, proposed.id).patch, /b\/b\.txt/);
+    assert.doesNotMatch(row(s.data, proposed.id).patch, /junit/);
+    const verified = await runFactory(s.deps, factoryOf(s.repo, checks, "verify"), "S", "manual");
+    assert.deepEqual([verified.status, verified.diffStat], ["done", "no changes"], verified.error);
+    s.faux.setResponses([fauxAssistantMessage([fauxToolCall("run_check", { name: "t" })], { stopReason: "toolUse" }), fauxAssistantMessage("Looked.")]);
+    const left = await runFactory(s.deps, factoryOf(s.repo, checks, "verify"), "S", "manual");
+    assert.equal(left.status, "error", "a file run_check left during the session is still a change");
+    assert.match(left.error!, /mode verify changed files .*; the change was discarded/);
+  } finally { await rm(s.root, { recursive: true, force: true }); }
 });
 
 test("budget, turn limit, a model without price, and a cancel stored by another process each stop a run", async (context) => {
