@@ -396,7 +396,8 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
       await git(workspace, workspaceGit(ws, ["add", "-A"]), controller.signal);
       diffStat = (await git(workspace, workspaceGit(ws, ["diff", "--cached", "--shortstat", "HEAD"]), controller.signal)).trim() || "no changes";
       if (factory.mode === "propose" && diffStat !== "no changes") {
-        const diff = await run("git", workspaceGit(ws, ["diff", "--cached", "--binary", "HEAD"]), { cwd: workspace, signal: controller.signal, timeoutMs: 120_000, maxBytes: MAX_PATCH + 1 });
+        // diff-index, not diff: the user's diff settings (external tool, prefixes, color, context) would make a patch git apply refuses.
+        const diff = await run("git", workspaceGit(ws, ["diff-index", "--cached", "--patch", "--binary", "--no-ext-diff", "--no-textconv", "HEAD"]), { cwd: workspace, signal: controller.signal, timeoutMs: 120_000, maxBytes: MAX_PATCH + 1 });
         if (diff.output.length > MAX_PATCH) error ??= `the change is over ${MAX_PATCH} bytes; only its summary is kept`;
         else patch = diff.output;
       } else if (factory.mode !== "propose" && diffStat !== "no changes") error ??= `mode ${factory.mode} changed files (${diffStat}); the change was discarded`;

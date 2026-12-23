@@ -221,6 +221,24 @@ test("a progress listener that throws does not end the run", async () => {
   } finally { await rm(s.root, { recursive: true, force: true }); }
 });
 
+test("the patch applies whatever the user's git diff settings are", vm, async () => {
+  const s = await setup(), config = join(s.root, "gitconfig"), before = process.env.GIT_CONFIG_GLOBAL;
+  try {
+    await writeFile(join(s.root, "pretty.sh"), "#!/bin/sh\necho pretty\n", { mode: 0o755 });
+    await writeFile(config, "[diff]\n\texternal = " + join(s.root, "pretty.sh") + "\n\tnoprefix = true\n\tcontext = 0\n[color]\n\tdiff = always\n");
+    await writeFile(join(s.repo, "a.txt"), "1\n2\n3\n4\n5\n"); s.git("commit", "-qam", "lines");
+    process.env.GIT_CONFIG_GLOBAL = config;
+    s.faux.setResponses([fauxAssistantMessage([fauxToolCall("write", { path: "a.txt", content: "1\n2\nthree\n4\n5\n" })], { stopReason: "toolUse" }), fauxAssistantMessage("Changed.")]);
+    const outcome = await runFactory(s.deps, factoryOf(s.repo, "\nchecks: [{ name: ok, command: 'true' }]", "propose"), "S", "manual");
+    assert.equal(outcome.status, "done", outcome.error);
+    execFileSync("git", ["apply", "-"], { cwd: s.repo, input: row(s.data, outcome.id).patch });
+    assert.equal(await readFile(join(s.repo, "a.txt"), "utf8"), "1\n2\nthree\n4\n5\n");
+  } finally {
+    if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = before;
+    await rm(s.root, { recursive: true, force: true });
+  }
+});
+
 test("budget, turn limit, a model without price, and a cancel stored by another process each stop a run", async (context) => {
   const s = await setup(0.6);
   try {
