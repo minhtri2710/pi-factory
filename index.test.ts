@@ -27,11 +27,12 @@ async function load(options: { hasUI: boolean; confirm?: boolean; fields?: strin
   const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false });
   runtime.registerNativeProvider(faux.provider);
   const tools: Record<string, any> = {}, commands: Record<string, any> = {}, handlers: Record<string, any> = {}, usage: any[] = [], confirms: string[] = [], notes: string[] = [];
-  extension({ registerTool: (tool: any) => { tools[tool.name] = tool; }, registerCommand: (name: string, command: any) => { commands[name] = command; }, on: (event: string, handler: any) => { handlers[event] = handler; }, appendUsage: (record: any) => usage.push(record) } as any);
+  const pi = { registerTool: (tool: any) => { tools[tool.name] = tool; }, registerCommand: (name: string, command: any) => { commands[name] = command; }, on: (event: string, handler: any) => { handlers[event] = handler; }, appendUsage: (record: any) => usage.push(record) } as any;
+  extension(pi);
   const confirmOpts: unknown[] = [];
   const ctx = { hasUI: options.hasUI, cwd: agentDir, modelRegistry: new ModelRegistry(runtime), ui: { confirm: async (title: string, body: string, opts?: unknown) => { confirms.push(title + "\n" + body); confirmOpts.push(opts); return options.confirm ?? true; }, notify: (text: string) => notes.push(text), setStatus: () => {} } } as any;
   const call = async (name: string, params: object) => (await tools[name].execute("t", params, undefined, undefined, ctx)).content[0].text as string;
-  return { agentDir, faux, tools, commands, handlers, usage, confirms, confirmOpts, notes, ctx, call, done: () => rm(agentDir, { recursive: true, force: true }) };
+  return { agentDir, faux, pi, tools, commands, handlers, usage, confirms, confirmOpts, notes, ctx, call, done: () => rm(agentDir, { recursive: true, force: true }) };
 }
 
 test("four tools in the deferred factory namespace; list shows each factory and an invalid one's error; validate checks model and ref", async () => {
@@ -105,6 +106,38 @@ test("cancel marks a running run of any process; /factory reports usage errors a
     assert.match(e.notes[0]!, /^Usage: \/factory/);
     assert.match(e.notes[1]!, /no factory nope/);
     assert.match(e.notes[2]!, /^audit · observe/);
+  } finally { await e.done(); }
+});
+
+/** Makes the model answer only when `release` is called or its request is aborted; `asked` resolves once it is asked. */
+function waitingModel(e: Awaited<ReturnType<typeof load>>) {
+  let release!: () => void, onAsked!: () => void;
+  const released = new Promise<void>((resolve) => { release = resolve; }), asked = new Promise<void>((resolve) => { onAsked = resolve; });
+  e.faux.setResponses([async (_context: any, options: any) => { onAsked(); options?.signal?.addEventListener("abort", release); await released; return fauxAssistantMessage("Late report."); }]);
+  return { asked, release };
+}
+const until = async (what: () => boolean) => { while (!what()) await new Promise((resolve) => setTimeout(resolve, 20)); };
+const stored = (e: Awaited<ReturnType<typeof load>>) => withStore(join(e.agentDir, "factories"), (db) => ({ ...(db.prepare("SELECT id, status, workspace_path FROM runs").get() as object) })) as { id: string; status: string; workspace_path: string | null };
+
+test("a run a /reload outlived records its usage and result through the instance that replaced the old one", async () => {
+  const e = await load({ hasUI: true });
+  try {
+    const model = waitingModel(e);
+    void e.commands.factory.handler("run audit", e.ctx);
+    await model.asked;
+    await e.handlers.session_shutdown({ reason: "reload" });
+    const stale = () => { throw new Error("stale"); };
+    e.pi.appendUsage = stale;
+    const ui = e.ctx.ui;
+    Object.defineProperty(e.ctx, "ui", { get: stale });
+    model.release();
+    await until(() => stored(e).status !== "running");
+    const usage: any[] = [], notes: string[] = [];
+    extension({ ...e.pi, appendUsage: (record: any) => usage.push(record) });
+    await e.handlers.session_start({ reason: "reload" }, { ui: { ...ui, notify: (text: string) => notes.push(text) } });
+    await until(() => notes.length > 0);
+    assert.deepEqual(usage.map((record) => record.kind), ["factory"]);
+    assert.match(notes[0]!, /· done ·[\s\S]*Late report\./);
   } finally { await e.done(); }
 });
 

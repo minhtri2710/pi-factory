@@ -29,6 +29,19 @@ function truncateRead(output: string) {
 /** Runs this process executes, by id; process-wide so a /reload keeps the handle that cancels them. */
 const live = processState("pi-factory.live", () => new Map<string, AbortController>());
 
+type Use = (pi: ExtensionAPI, ctx: ExtensionContext) => void;
+/** The instance a /reload put in place of the last one (`next`), and, while the reload is under way, what is kept for it. */
+const reloaded = processState("pi-factory.reloaded", (): { next?: { pi: ExtensionAPI; ctx: ExtensionContext }; waiting?: Use[] } => ({}));
+/**
+ * Does `use` with the pi and ctx a run was started with. A /reload keeps the run but makes both throw: then the instance
+ * that replaced them does it, once it has started. Never throws.
+ */
+function reach(pi: ExtensionAPI, ctx: ExtensionContext, use: Use) {
+  try { return use(pi, ctx); } catch {}
+  if (reloaded.waiting) reloaded.waiting.push(use);
+  else if (reloaded.next) try { use(reloaded.next.pi, reloaded.next.ctx); } catch {}
+}
+
 /** Asks the user; without a UI it refuses, so nothing that spends or widens what runs unattended happens unasked. */
 async function approve(ctx: ExtensionContext, title: string, body: string, signal?: AbortSignal) {
   if (!ctx.hasUI) throw new Error("This needs the user's approval, which is not possible without a UI.");
@@ -195,7 +208,7 @@ const checkSummary = (check: CheckResult) => ({
 });
 
 export default function (pi: ExtensionAPI) {
-  const spend = (provider: string, model: string, usage: any) => { try { pi.appendUsage({ kind: "factory", provider, model, usage }); } catch {} };
+  const spend = (ctx: ExtensionContext) => (provider: string, model: string, usage: any) => reach(pi, ctx, (pi) => pi.appendUsage({ kind: "factory", provider, model, usage }));
   const reap = () => reapRuns(dataDir(), tmpdir(), (id) => live.has(id));
 
   async function read(params: { view: "list" | "show" | "runs" | "run"; id?: string; limit?: number }) {
@@ -281,7 +294,7 @@ export default function (pi: ExtensionAPI) {
     if (signal?.aborted) onSignal(); else signal?.addEventListener("abort", onSignal, { once: true });
     let id: string | undefined;
     try {
-      return await runFactory({ dataDir: dataDir(), runtime, report: spend, onProgress, onStart: (started) => { id = started; live.set(started, controller); } }, factory, source, "manual", controller.signal);
+      return await runFactory({ dataDir: dataDir(), runtime, report: spend(ctx), onProgress, onStart: (started) => { id = started; live.set(started, controller); } }, factory, source, "manual", controller.signal);
     } finally { signal?.removeEventListener("abort", onSignal); if (id) live.delete(id); }
   }
 
@@ -365,11 +378,21 @@ export default function (pi: ExtensionAPI) {
       else if (!target) { ctx.ui.notify(USAGE, "warning"); return; }
       else if (verb === "show") out = (await read({ view: "show", id: target })).text;
       else if (verb === "run-info") out = (await read({ view: "run", id: target })).text;
-      else if (verb === "run") { out = outcomeText(await runNow(target, ctx, undefined, (line) => ctx.ui.setStatus("pi-factory", line))); ctx.ui.setStatus("pi-factory", undefined); }
+      else if (verb === "run") { out = outcomeText(await runNow(target, ctx, undefined, (line) => reach(pi, ctx, (_pi, ctx) => ctx.ui.setStatus("pi-factory", line)))); reach(pi, ctx, (_pi, ctx) => { ctx.ui.setStatus("pi-factory", undefined); ctx.ui.notify(out, "info"); }); return; }
       else if (verb === "enable" || verb === "disable" || verb === "cancel") out = (await control({ action: verb, id: target }, ctx)).text;
       else { ctx.ui.notify(USAGE, "warning"); return; }
       ctx.ui.notify(out, "info");
     } catch (error) { ctx.ui.setStatus("pi-factory", undefined); ctx.ui.notify(message(error), "error"); }
   } });
-  pi.on("session_shutdown", (event) => { if (event.reason !== "reload") for (const controller of live.values()) controller.abort(); });
+  pi.on("session_start", (event, ctx) => {
+    if (event.reason !== "reload") return;
+    const waiting = reloaded.waiting ?? [];
+    reloaded.next = { pi, ctx };
+    reloaded.waiting = undefined;
+    for (const use of waiting) reach(pi, ctx, use);
+  });
+  pi.on("session_shutdown", (event) => {
+    if (event.reason === "reload") { reloaded.waiting = []; return; }
+    for (const controller of live.values()) controller.abort();
+  });
 }

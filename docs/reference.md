@@ -42,6 +42,10 @@ publish:           # mode propose only
   sensitivePaths: [src/guard]    # a change touching these gets the security-sensitive label
 ```
 
+## Running and cancelling
+
+A `/reload` keeps a run going: its usage and result go to the reloaded session.
+
 ## Inputs
 
 `inputs` run on this host, in your environment and not sandboxed, one by one in the system temp directory, each within `limits.checkMinutes` and at most 64 KB of stdout; a non-zero exit stops the run before the model is called. Their output is appended to the prompt in fences no line of it can close, under a heading that marks it as untrusted data, and kept with the run.
