@@ -212,6 +212,15 @@ test("a model error Pi retried with success does not fail the run", async () => 
   } finally { await rm(s.root, { recursive: true, force: true }); }
 });
 
+test("a progress listener that throws does not end the run", async () => {
+  const s = await setup();
+  try {
+    s.faux.setResponses([fauxAssistantMessage("ok")]);
+    const outcome = await runFactory({ ...s.deps, onProgress: () => { throw new Error("stale"); } }, factoryOf(s.repo), "S", "manual");
+    assert.equal(outcome.status, "done", outcome.error);
+  } finally { await rm(s.root, { recursive: true, force: true }); }
+});
+
 test("budget, turn limit, a model without price, and a cancel stored by another process each stop a run", async (context) => {
   const s = await setup(0.6);
   try {

@@ -285,6 +285,9 @@ function checkTool(factory: Factory, boxes: Boxes): ToolDefinition<any, any> {
 export async function runFactory(deps: RunDeps, factory: Factory, source: string, trigger: "manual" | "unattended", signal?: AbortSignal): Promise<Outcome> {
   const id = `${factory.name}-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 12)}-${crypto.randomUUID().slice(0, 6)}`;
   const started = Date.now();
+  const { onProgress } = deps;
+  // Progress is only for show: a listener that throws must not end a run that spends money.
+  deps = { ...deps, onProgress: (line) => { try { onProgress?.(line); } catch {} } };
   const isLive = deps.isLive ?? isRunLive, workRoot = deps.workRoot ?? tmpdir();
   const reaped = withStore(deps.dataDir, (db) => {
     db.exec("BEGIN IMMEDIATE");
