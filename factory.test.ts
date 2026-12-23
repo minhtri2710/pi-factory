@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -749,8 +749,19 @@ test("checkpoints phase, setup_attempts, workspace_path and updated mid-setup, c
     assert.equal(final.workspace_path, null, "workspace_path cleared after temp dir removal");
     assert.equal(existsSync(seen[0]!.workspacePath!), false);
     // An existing running row owned by another live PID (parent process) also rejects a new run.
-    withStore(s.data, (db) => db.prepare("INSERT INTO runs (id, factory, trigger, status, created, pid, source, model) VALUES ('other-proc', 'f', 'manual', 'running', 1, ?, 'S', 'faux/m')").run(process.ppid));
+    withStore(s.data, (db) => db.prepare("INSERT INTO runs (id, factory, trigger, status, created, pid, source, model) VALUES ('other-proc', 'f', 'manual', 'running', ?, ?, 'S', 'faux/m')").run(Date.now(), process.ppid));
     await assert.rejects(runFactory(s.deps, factoryOf(s.repo), "S", "manual"), /already running \(other-proc\)/);
+    // The same pid on a row stored before that process started is a reused one: the row's run is gone.
+    // Pid 1 stands for one started at boot, whose start macOS's ps gives as 1970.
+    const other = spawn("sleep", ["30"]);
+    try {
+      for (const [created, pid] of [[Date.now() - 120_000, other.pid!], [1, 1]] as const) {
+        withStore(s.data, (db) => db.prepare("UPDATE runs SET status = 'running', created = ?, pid = ? WHERE id = 'other-proc'").run(created, pid));
+        s.faux.setResponses([fauxAssistantMessage("ok")]);
+        assert.equal((await runFactory(s.deps, factoryOf(s.repo), "S", "manual")).status, "done");
+        assert.equal(row(s.data, "other-proc").status, "interrupted");
+      }
+    } finally { other.kill(); }
   } finally { await rm(s.root, { recursive: true, force: true }); }
 });
 

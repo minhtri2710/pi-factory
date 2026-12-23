@@ -1,7 +1,8 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tmpdir, uptime } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { StringEnum, type Api, type Model, type Usage } from "@earendil-works/pi-ai";
 import { createAgentSession, createBashToolDefinition, createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition, createLsToolDefinition, createReadToolDefinition, createWriteToolDefinition, createExtensionRuntime, formatSize, type ModelRuntime, SessionManager, SettingsManager, type ToolDefinition, truncateTail } from "@earendil-works/pi-coding-agent";
@@ -64,13 +65,23 @@ function checkpointRun(dataDir: string, id: string, fields: { phase?: string; se
 
 type Reaped = { id: string; workspace: string };
 
+/**
+ * Whether the process that stored a run at `created` still runs. A pid is reused, so a process that started after the run
+ * is another one; the minute allows for clock corrections. Where ps cannot say, only a restart since tells.
+ */
+function processAlive(pid: number, created: number) {
+  try { process.kill(pid, 0); } catch (error: any) { if (error.code !== "EPERM") return false; }
+  const ps = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 5000, env: { ...process.env, LC_ALL: "C", TZ: "UTC0" } });
+  // Nothing runs from before the last boot; macOS dates what started during it to 1970.
+  const started = Math.max(Date.parse(`${ps.stdout?.trim()} UTC`) || 0, Date.now() - uptime() * 1000);
+  return started <= created + 60_000;
+}
+
 /** Marks runs whose process is gone as interrupted; returns those that left a workspace. */
 function reapRunsInDb(db: Parameters<Parameters<typeof withStore>[1]>[0], live: (id: string) => boolean): Reaped[] {
   const now = Date.now(), reaped: Reaped[] = [];
-  for (const row of rows<{ id: string; pid: number; workspace_path: string | null }>(db.prepare("SELECT id, pid, workspace_path FROM runs WHERE status = 'running'").all())) {
-    let alive = row.pid === process.pid ? live(row.id) : true;
-    if (row.pid !== process.pid) try { process.kill(row.pid, 0); } catch (error: any) { alive = error.code === "EPERM"; }
-    if (alive) continue;
+  for (const row of rows<{ id: string; pid: number; created: number; workspace_path: string | null }>(db.prepare("SELECT id, pid, created, workspace_path FROM runs WHERE status = 'running'").all())) {
+    if (row.pid === process.pid ? live(row.id) : processAlive(row.pid, row.created)) continue;
     db.prepare("UPDATE runs SET status = 'interrupted', ended = ?, updated = ?, error = 'the process running it ended' WHERE id = ?").run(now, now, row.id);
     if (row.workspace_path) reaped.push({ id: row.id, workspace: row.workspace_path });
   }
