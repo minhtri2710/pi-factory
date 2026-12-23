@@ -36,7 +36,7 @@ export function withStore<T>(dir: string, fn: (db: DatabaseSync) => T): T {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dir, "factory.sqlite"));
   try {
-    db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;");
+    db.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;");
     const current = Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
     if (current !== VERSION) {
       db.exec("BEGIN IMMEDIATE");

@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { Worker } from "node:worker_threads";
 import { type AssistantMessage, calculateCost, createAssistantMessageEventStream, createProvider, fauxAssistantMessage, fauxProvider, fauxToolCall, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -776,6 +777,17 @@ test("runSetup stops early when setupMinutes deadline is already exhausted inste
     assert.match(outcome.error!, /setup timed out before npm ci/);
     assert.equal(calls, 0);
   } finally { await rm(s.root, { recursive: true, force: true }); }
+});
+
+test("opening the store waits for another process's write lock", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "fx-lock-"));
+  try {
+    const holder = new Worker(`const { DatabaseSync } = require("node:sqlite"); const db = new DatabaseSync(require("node:worker_threads").workerData);
+      db.exec("BEGIN EXCLUSIVE"); require("node:worker_threads").parentPort.postMessage("held"); setTimeout(() => { db.exec("COMMIT"); db.close(); }, 300);`, { eval: true, workerData: join(dir, "factory.sqlite") });
+    await new Promise((resolve) => holder.once("message", resolve));
+    withStore(dir, () => {});
+    await new Promise((resolve) => holder.once("exit", resolve));
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 test("the cancel poll only reads the store: it never recreates a removed one, and sees a cancel in one recreated under it", async () => {
