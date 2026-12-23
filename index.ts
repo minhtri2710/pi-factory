@@ -284,18 +284,21 @@ export default function (pi: ExtensionAPI) {
     return { text: items.map((item) => item.line).join("\n"), results: items.map((item) => item.entry) };
   }
 
-  async function runNow(name: string, ctx: ExtensionContext, signal?: AbortSignal, onProgress?: (line: string) => void): Promise<Outcome> {
+  /** Checks the factory and asks the user; the function it returns runs it. */
+  async function prepare(name: string, ctx: ExtensionContext, signal?: AbortSignal, onProgress?: (line: string) => void): Promise<() => Promise<Outcome>> {
     const { factory, source } = await loadFactory(root(), name);
     const runtime = await bridgeRuntime(ModelRuntime, ctx.modelRegistry);
     const sha = await preflight(runtime, factory, signal);
     await approve(ctx, `Run factory ${factory.name}?`, [`${factory.description}`, `${factory.model} (${factory.thinking}) in a clone of ${factory.repo} at ${sha.slice(0, 12)}, mode ${factory.mode}: ${factory.tools.join(", ")}.`, `Budget $${factory.limits.maxCostUsd}, ${factory.limits.maxTurns} turns, ${factory.limits.minutes} min.`, ...factory.checks.length ? [`Checks run in a Gondolin microVM over the clone (no home, public HTTP(S) only where marked): ${factory.checks.map((check) => `${check.command}${check.network ? " [network]" : ""}`).join("; ")}`] : [], ...effects(factory)].join("\n"), signal);
-    const controller = new AbortController();
-    const onSignal = () => controller.abort();
-    if (signal?.aborted) onSignal(); else signal?.addEventListener("abort", onSignal, { once: true });
-    let id: string | undefined;
-    try {
-      return await runFactory({ dataDir: dataDir(), runtime, report: spend(ctx), onProgress, onStart: (started) => { id = started; live.set(started, controller); } }, factory, source, "manual", controller.signal);
-    } finally { signal?.removeEventListener("abort", onSignal); if (id) live.delete(id); }
+    return async () => {
+      const controller = new AbortController();
+      const onSignal = () => controller.abort();
+      if (signal?.aborted) onSignal(); else signal?.addEventListener("abort", onSignal, { once: true });
+      let id: string | undefined;
+      try {
+        return await runFactory({ dataDir: dataDir(), runtime, report: spend(ctx), onProgress, onStart: (started) => { id = started; live.set(started, controller); } }, factory, source, "manual", controller.signal);
+      } finally { signal?.removeEventListener("abort", onSignal); if (id) live.delete(id); }
+    };
   }
 
   async function control(params: { action: "enable" | "disable" | "cancel"; id: string }, ctx: ExtensionContext, signal?: AbortSignal) {
@@ -351,7 +354,8 @@ export default function (pi: ExtensionAPI) {
     description: "Run a factory now and wait for it: its model in a fresh clone of its repository with only its mode's tools (file tools confined to the clone, checks by name; no shell, network, extensions or MCP), stopped at its budget, turn and time limits. Its declared host inputs run first and their output is given to the model as data; its setup runs in a networked microVM. The user approves first. A propose run's change is kept as a patch, never applied; with publish, a change that passed every check is offered by this host as a GitHub issue and pull request (never merged). Aborting this call or factory_control cancel stops it.",
     parameters: NameSchema, outputSchema: RunOutputSchema,
     async execute(_id, params, signal, onUpdate, ctx) {
-      const outcome = await runNow(params.name, ctx, signal, (line) => onUpdate?.({ content: [{ type: "text", text: line }], details: undefined }));
+      const run = await prepare(params.name, ctx, signal, (line) => onUpdate?.({ content: [{ type: "text", text: line }], details: undefined }));
+      const outcome = await run();
       return resultOf<Static<typeof RunOutputSchema>>(outcomeText(outcome), outcomeData(outcome));
     } });
   pi.registerTool({ ...TOOL_EXPOSURE, name: "factory_control", label: "Factory Control", annotations: { destructiveHint: false },
@@ -378,11 +382,18 @@ export default function (pi: ExtensionAPI) {
       else if (!target) { ctx.ui.notify(USAGE, "warning"); return; }
       else if (verb === "show") out = (await read({ view: "show", id: target })).text;
       else if (verb === "run-info") out = (await read({ view: "run", id: target })).text;
-      else if (verb === "run") { out = outcomeText(await runNow(target, ctx, undefined, (line) => reach(pi, ctx, (_pi, ctx) => ctx.ui.setStatus("pi-factory", line)))); reach(pi, ctx, (_pi, ctx) => { ctx.ui.setStatus("pi-factory", undefined); ctx.ui.notify(out, "info"); }); return; }
+      else if (verb === "run") {
+        const run = await prepare(target, ctx, undefined, (line) => reach(pi, ctx, (_pi, ctx) => ctx.ui.setStatus("pi-factory", line)));
+        // Not awaited: Pi takes the next command, /factory cancel too, only after this handler returns.
+        const end = (out: string, level: "info" | "error") => reach(pi, ctx, (_pi, ctx) => { ctx.ui.setStatus("pi-factory", undefined); ctx.ui.notify(out, level); });
+        void run().then((outcome) => end(outcomeText(outcome), "info"), (error) => end(message(error), "error"));
+        ctx.ui.notify(`Factory ${target} is running; /factory runs ${target} shows its id, /factory cancel <id> stops it.`, "info");
+        return;
+      }
       else if (verb === "enable" || verb === "disable" || verb === "cancel") out = (await control({ action: verb, id: target }, ctx)).text;
       else { ctx.ui.notify(USAGE, "warning"); return; }
       ctx.ui.notify(out, "info");
-    } catch (error) { ctx.ui.setStatus("pi-factory", undefined); ctx.ui.notify(message(error), "error"); }
+    } catch (error) { ctx.ui.notify(message(error), "error"); }
   } });
   pi.on("session_start", (event, ctx) => {
     if (event.reason !== "reload") return;

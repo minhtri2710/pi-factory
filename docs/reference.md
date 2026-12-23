@@ -44,6 +44,8 @@ publish:           # mode propose only
 
 ## Running and cancelling
 
+`/factory run` returns once you approve it. The run goes on in the background, its progress in the status line, and you are told when it ends. `/factory runs <name>` shows its id, and `/factory cancel <id>` stops it.
+
 A `/reload` keeps a run going: its usage and result go to the reloaded session.
 
 ## Inputs

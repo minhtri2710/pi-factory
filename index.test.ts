@@ -123,7 +123,7 @@ test("a run a /reload outlived records its usage and result through the instance
   const e = await load({ hasUI: true });
   try {
     const model = waitingModel(e);
-    void e.commands.factory.handler("run audit", e.ctx);
+    await e.commands.factory.handler("run audit", e.ctx);
     await model.asked;
     await e.handlers.session_shutdown({ reason: "reload" });
     const stale = () => { throw new Error("stale"); };
@@ -138,6 +138,19 @@ test("a run a /reload outlived records its usage and result through the instance
     await until(() => notes.length > 0);
     assert.deepEqual(usage.map((record) => record.kind), ["factory"]);
     assert.match(notes[0]!, /· done ·[\s\S]*Late report\./);
+  } finally { await e.done(); }
+});
+
+test("/factory run returns once the run is approved, so /factory cancel can stop it", async () => {
+  const e = await load({ hasUI: true });
+  try {
+    const model = waitingModel(e);
+    await e.commands.factory.handler("run audit", e.ctx);
+    await model.asked;
+    await e.commands.factory.handler("cancel " + stored(e).id, e.ctx);
+    await until(() => e.notes.length === 3);
+    assert.match(e.notes[1]!, /^Cancelling audit-/);
+    assert.match(e.notes[2]!, /· cancelled ·/);
   } finally { await e.done(); }
 });
 
@@ -186,7 +199,7 @@ test("factory_read truncates oversized patches with a notice, tools return struc
     const runController = new AbortController();
     e.faux.setResponses([fauxAssistantMessage("Ok.")]);
     const runRes = await e.tools.factory_run.execute("t", { name: "audit" }, runController.signal, undefined, e.ctx);
-    assert.deepEqual(e.confirmOpts.at(-1), { signal: runController.signal }, "runNow passes { signal } to confirm");
+    assert.deepEqual(e.confirmOpts.at(-1), { signal: runController.signal }, "factory_run passes { signal } to confirm");
     assert.equal(runRes.structuredContent.status, "done");
 
     const ctrlController = new AbortController();
