@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxProvider, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { RELOAD_GRACE_MS } from "@minhtri2710/pi-durable-shared/reload-grace";
 import extension from "./index.ts";
 import { withStore } from "./store.ts";
 
@@ -140,6 +141,26 @@ test("a run a /reload outlived records its usage and result through the instance
     assert.deepEqual(usage.map((record) => record.kind), ["factory"]);
     assert.match(notes[0]!, /· done ·[\s\S]*Late report\./);
   } finally { await e.done(); }
+});
+
+test("a /reload that turned the extension off cancels its run after the grace; one that kept it does not", async (t) => {
+  for (const kept of [true, false]) {
+    const e = await load({ hasUI: true });
+    try {
+      const model = waitingModel(e);
+      await e.commands.factory.handler("run audit", e.ctx);
+      await model.asked;
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      await e.handlers.session_shutdown({ reason: "reload" });
+      if (kept) await e.handlers.session_start({ reason: "reload" }, e.ctx);
+      t.mock.timers.tick(RELOAD_GRACE_MS);
+      t.mock.timers.reset();
+      // A cancel comes first, so the answer released here does not count.
+      model.release();
+      await until(() => stored(e).status !== "running");
+      assert.equal(stored(e).status, kept ? "done" : "cancelled");
+    } finally { await e.done(); }
+  }
 });
 
 test("/factory run returns once the run is approved, so /factory cancel can stop it", async () => {

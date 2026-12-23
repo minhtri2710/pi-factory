@@ -46,7 +46,7 @@ publish:           # mode propose only
 
 `/factory run` returns once you approve it. The run goes on in the background, its progress in the status line, and you are told when it ends. `/factory runs <name>` shows its id, and `/factory cancel <id>` stops it.
 
-A `/reload` keeps a run going: its usage and result go to the reloaded session. Quitting Pi, or going to another session, cancels it: Pi waits up to 5 seconds for it to stop its virtual machine and remove its temporary files. A run that needs longer is shown as `interrupted` later, when its copy of the project is removed; the virtual machine's disk may stay in the system temp folder.
+A `/reload` keeps a run going: its usage and result go to the reloaded session. If the reload turned pi-factory off, the run is cancelled after about a minute, unless it ends or you turn pi-factory on again with another `/reload` before that. Quitting Pi, or going to another session, cancels it: Pi waits up to 5 seconds for it to stop its virtual machine and remove its temporary files. A run that needs longer is shown as `interrupted` later, when its copy of the project is removed; the virtual machine's disk may stay in the system temp folder.
 
 ## Inputs
 

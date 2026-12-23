@@ -7,6 +7,7 @@ import { effects, factoriesDir, listFactories, loadFactory, MODES } from "./defi
 import { type CheckResult, hashOf, preflight, reapRuns, runFactory, type Outcome } from "./runner.ts";
 import { bridgeRuntime } from "@minhtri2710/pi-durable-shared/isolated-session";
 import { processState } from "@minhtri2710/pi-durable-shared/process-state";
+import { RELOAD_GRACE_MS } from "@minhtri2710/pi-durable-shared/reload-grace";
 import { rows, withStore } from "./store.ts";
 import { dataDirOf, runCommand, unattendedState } from "./unattended.ts";
 
@@ -39,8 +40,11 @@ async function endRuns() {
 }
 
 type Use = (pi: ExtensionAPI, ctx: ExtensionContext) => void;
-/** The instance a /reload put in place of the last one (`next`), and, while the reload is under way, what is kept for it. */
-const reloaded = processState("pi-factory.reloaded", (): { next?: { pi: ExtensionAPI; ctx: ExtensionContext }; waiting?: Use[] } => ({}));
+/**
+ * The instance a /reload put in place of the last one (`next`), and, while the reload is under way, what is kept for it
+ * and the timer that cancels the runs when none comes: the reload turned this extension off, and its commands with it.
+ */
+const reloaded = processState("pi-factory.reloaded", (): { next?: { pi: ExtensionAPI; ctx: ExtensionContext }; waiting?: Use[]; orphaned?: ReturnType<typeof setTimeout> } => ({}));
 /**
  * Does `use` with the pi and ctx a run was started with. A /reload keeps the run but makes both throw: then the instance
  * that replaced them does it, once it has started. Never throws.
@@ -407,13 +411,21 @@ export default function (pi: ExtensionAPI) {
   } });
   pi.on("session_start", (event, ctx) => {
     if (event.reason !== "reload") return;
+    clearTimeout(reloaded.orphaned);
     const waiting = reloaded.waiting ?? [];
     reloaded.next = { pi, ctx };
     reloaded.waiting = undefined;
     for (const use of waiting) reach(pi, ctx, use);
   });
   pi.on("session_shutdown", async (event) => {
-    if (event.reason === "reload") { reloaded.waiting = []; return; }
+    clearTimeout(reloaded.orphaned);
+    if (event.reason === "reload") {
+      reloaded.waiting = [];
+      const left = [...live.values()];
+      reloaded.orphaned = setTimeout(() => { for (const run of left) run.controller.abort(); }, RELOAD_GRACE_MS);
+      reloaded.orphaned.unref?.();
+      return;
+    }
     await endRuns();
   });
 }
