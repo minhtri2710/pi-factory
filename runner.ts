@@ -316,7 +316,7 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
   poll.unref?.();
   const checks: CheckResult[] = [];
   let inputs: InputResult[] = [], publication: Publication | undefined;
-  let status: RunStatus | undefined, stop: RunStatus | undefined, error: string | undefined, report: string | undefined, patch: string | undefined, diffStat: string | undefined, sha: string | undefined;
+  let status: RunStatus | undefined, stop: RunStatus | undefined, error: string | undefined, turnError: string | undefined, report: string | undefined, patch: string | undefined, diffStat: string | undefined, sha: string | undefined;
   let turns = 0, toolCalls = 0, toolErrors = 0, setupAttempts = 0, usage = zeroUsage();
   let workspace: string | undefined, workspaceRemoved = true;
   let boxes: Boxes | undefined;
@@ -365,7 +365,8 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
         if (event.type === "message_end" && event.message.role === "assistant") {
           turns++;
           if (event.message.usage) usage = addUsage(usage, event.message.usage);
-          if (event.message.stopReason === "error") error = event.message.errorMessage;
+          // Pi retries a failed request, so only an error no later turn followed is the run's.
+          turnError = event.message.stopReason === "error" ? event.message.errorMessage : undefined;
           if (usage.cost.total >= factory.limits.maxCostUsd) halt("budget");
           else if (turns >= factory.limits.maxTurns && event.message.stopReason === "toolUse") halt("turn_limit");
         } else if (event.type === "tool_execution_end") { toolCalls++; if (event.isError) toolErrors++; }
@@ -378,6 +379,7 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
       report = last ? clip((last.content as any[]).filter((part) => part.type === "text").map((part) => part.text).join("\n").trim(), MAX_REPORT) || undefined : undefined;
       if (usage.totalTokens || usage.cost.total) deps.report?.(model.provider, model.id, usage);
     } finally { session.dispose(); }
+    error ??= turnError;
     if (stop !== "cancelled") {
       if (factory.checks.length) checkpointRun(deps.dataDir, id, { phase: "checks" });
       for (const check of factory.checks) {
