@@ -224,6 +224,17 @@ test("a turn that ends aborted without the run stopping it fails the run and pub
   } finally { gh.restore(); await rm(s.root, { recursive: true, force: true }); }
 });
 
+test("a turn that ends in an error without a message fails the run", async () => {
+  const s = await setup();
+  try {
+    for (const errorMessage of [undefined, ""]) {
+      s.faux.setResponses([fauxAssistantMessage("Half a", { stopReason: "error", errorMessage })]);
+      const outcome = await runFactory(s.deps, factoryOf(s.repo), "S", "manual");
+      assert.deepEqual([outcome.status, outcome.error], ["error", "the model's turn failed"]);
+    }
+  } finally { await rm(s.root, { recursive: true, force: true }); }
+});
+
 test("a progress listener that throws does not end the run", async () => {
   const s = await setup();
   try {

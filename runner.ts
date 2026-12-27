@@ -419,7 +419,7 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
           // Pi retries a failed request, so only an error no later turn followed is the run's. A turn aborted without the
           // run stopping it is unfinished work, so it is one too.
           const { stopReason, errorMessage } = event.message;
-          turnError = stopReason === "error" ? errorMessage : stopReason === "aborted" && !stop ? errorMessage || "the model's turn was aborted" : undefined;
+          turnError = stopReason === "error" ? errorMessage || "the model's turn failed" : stopReason === "aborted" && !stop ? errorMessage || "the model's turn was aborted" : undefined;
           if (usage.cost.total >= factory.limits.maxCostUsd) halt("budget");
           else if (turns >= factory.limits.maxTurns && event.message.stopReason === "toolUse") halt("turn_limit");
         } else if (event.type === "tool_execution_end") { toolCalls++; if (event.isError) toolErrors++; }
