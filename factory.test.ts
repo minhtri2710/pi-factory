@@ -768,6 +768,27 @@ test("publish matches label names without regard to case, as GitHub does", vm, a
   } finally { gh.restore(); await rm(s.root, { recursive: true, force: true }); }
 });
 
+test("host git runs nothing from a repository a check made inside the clone", vm, async () => {
+  const s = await setup();
+  try {
+    // With a submodule entry whose commit sub/ has checked out, host git asks the repository in sub/ whether it is dirty,
+    // which runs what that repository configures. Fixed names and dates make the same commit here and in the guest.
+    const identity = { GIT_AUTHOR_NAME: "a", GIT_AUTHOR_EMAIL: "a@a", GIT_AUTHOR_DATE: "1700000000 +0000", GIT_COMMITTER_NAME: "a", GIT_COMMITTER_EMAIL: "a@a", GIT_COMMITTER_DATE: "1700000000 +0000" };
+    const tree = execFileSync("git", ["mktree"], { cwd: s.repo, input: "", encoding: "utf8" }).trim();
+    const commit = execFileSync("git", ["commit-tree", tree, "-m", "a"], { cwd: s.repo, env: { ...process.env, ...identity }, encoding: "utf8" }).trim();
+    s.git("update-index", "--add", "--cacheinfo", "160000," + commit + ",sub");
+    s.git("commit", "-qm", "submodule");
+    const marker = join(s.root, "host-ran");
+    const env = Object.entries(identity).map(([key, value]) => key + "='" + value + "'").join(" ");
+    const plant = "git init -q sub && cd sub && git update-ref HEAD $(" + env + " git commit-tree $(git mktree < /dev/null) -m a) && test $(git rev-parse HEAD) = " + commit + " && git config core.fsmonitor 'touch " + marker + "; false'";
+    s.faux.setResponses([fauxAssistantMessage([fauxToolCall("run_check", { name: "t" })], { stopReason: "toolUse" }), fauxAssistantMessage("Ran it.")]);
+    const outcome = await runFactory(s.deps, factoryOf(s.repo, "\nchecks: [{ name: t, command: " + JSON.stringify(plant) + " }]", "propose"), "S", "manual");
+    assert.equal(existsSync(marker), false, "host git ran a command the clone configured");
+    assert.equal(outcome.status, "done", outcome.error);
+    assert.equal(outcome.checks[0]!.code, 0, outcome.checks[0]!.output);
+  } finally { await rm(s.root, { recursive: true, force: true }); }
+});
+
 test("v3 -> v4 migration preserves runs and enabled rows, deduplicates running rows, and enforces runs_one_running", async () => {
   const { DatabaseSync } = await import("node:sqlite");
   const dir = await mkdtemp(join(tmpdir(), "fx-mig-"));
