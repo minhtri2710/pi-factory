@@ -92,7 +92,7 @@ Pi prints the command for your scheduler. It uses the Pi you have installed; if 
 
 ## Sandbox
 
-Checks (the `run_check` tool and the checks after a run) run in Gondolin microVMs (small virtual machines) that see only the run's clone (writable, its git metadata read-only) and a per-run scratch directory holding HOME (TMPDIR is the VM's own tmpfs), none of your home, environment or the host's loopback. A check gets public HTTP(S) only when it sets `network: true`, in a VM of its own; the others share an offline VM.
+Checks (the `run_check` tool and the checks after a run) run in Gondolin microVMs (small virtual machines) that see only the run's clone (writable, its git metadata read-only) and a per-run scratch directory holding HOME (TMPDIR is the VM's own tmpfs), none of your home, environment or the host's loopback. A check gets public HTTP(S) only when it sets `network: true`, in a VM of its own; the others share an offline VM. Before host git reads the clone after setup, the agent or the checks, every `.git` inside it is removed, so a repository made there cannot have the host run its configuration; its files count as ordinary files, and a submodule entry stays the commit's.
 
 Gondolin needs a Mac with Apple silicon, or 64-bit Intel or AMD Linux with KVM. It builds a guest image with git into `~/.cache/pi-durable-shared/gondolin` on first use, fetched from the Alpine mirror. Where a VM cannot start, a factory with checks is refused before it runs; one without checks needs no VM.
 
@@ -111,7 +111,7 @@ Overshoot that remains, and its bound:
 - A provider-reported billed cost (OpenRouter) above the catalog price: the difference.
 - Providers that enforce a minimum output cap (OpenAI Responses: 16 tokens) stay under the 256-token floor.
 
-So one request can overshoot by about its own input share beyond the estimate. A model without a catalog price is refused before the run.
+So one request can overshoot by about its own input share beyond the estimate. A model without a catalog price is refused before the run, and so is one that would not keep to the output cap: its adapter leaves it out, or OpenAI's ChatGPT sign-in rejects it.
 
 ## Run history
 

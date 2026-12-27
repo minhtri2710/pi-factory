@@ -356,6 +356,18 @@ test("budget, turn limit, a model without price, and a cancel stored by another 
   } finally { await rm(t.root, { recursive: true, force: true }); }
 });
 
+test("a model that takes no output limit is refused before anything is spent", async () => {
+  const s = await setup();
+  try {
+    const model = { ...s.faux.getModel("m")!, provider: "capless", api: "openai-responses" as const, compat: { supportsMaxOutputTokens: false } };
+    const unreachable = () => { throw new Error("the model was called"); };
+    s.runtime.registerNativeProvider(createProvider({ id: "capless", auth: { apiKey: { name: "Capless", resolve: async () => ({ auth: {} }) } }, models: [model], api: { stream: unreachable, streamSimple: unreachable } }));
+    const outcome = await runFactory(s.deps, { ...factoryOf(s.repo), model: "capless/m" }, "S", "manual");
+    assert.equal(outcome.status, "error");
+    assert.match(outcome.error!, /model capless\/m cannot be held to the budget: its adapter disables the output cap/);
+  } finally { await rm(s.root, { recursive: true, force: true }); }
+});
+
 test("each request's output is capped to what the budget has left, and one the budget cannot cover is not sent", async () => {
   const s = await setup();
   try {

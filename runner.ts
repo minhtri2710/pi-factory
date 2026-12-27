@@ -23,7 +23,7 @@ import {
   truncateTail
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { budgetedStream } from "@minhtri2710/pi-durable-shared/budget";
+import { budgetedStream, outputCapProblem } from "@minhtri2710/pi-durable-shared/budget";
 import { git, run } from "@minhtri2710/pi-durable-shared/command";
 import { addUsage, emptyLoader, runtimeModel, zeroUsage } from "@minhtri2710/pi-durable-shared/isolated-session";
 import { processState } from "@minhtri2710/pi-durable-shared/process-state";
@@ -134,8 +134,8 @@ function removeReaped(dataDir: string, workRoot: string, reaped: Reaped[]) {
 
 
 /**
- * Everything a run needs, checked before anything is spent: the model is known, has credentials and a catalog price (the
- * budget is enforced on it), its checks can run in a Gondolin microVM on this host, and the repository resolves the ref to a commit.
+ * Everything a run needs, checked before anything is spent: the model is known, has credentials, a catalog price and takes
+ * an output limit (the budget is enforced with both), its checks can run in a Gondolin microVM on this host, and the repository resolves the ref to a commit.
  * Returns the commit.
  */
 export async function preflight(runtime: ModelRuntime, factory: Factory, signal?: AbortSignal) {
@@ -146,6 +146,8 @@ export async function preflight(runtime: ModelRuntime, factory: Factory, signal?
   else {
     if (!(await runtime.checkAuth(model.provider, { signal }))) problems.push(`model ${factory.model} has no credentials`);
     if (!(model.cost.input + model.cost.output > 0)) problems.push(`model ${factory.model} has no catalog price, so the budget cannot be enforced`);
+    const uncapped = await outputCapProblem(runtime, model, { signal });
+    if (uncapped) problems.push(`model ${factory.model} cannot be held to the budget: ${uncapped}`);
   }
   const unconfined = factory.checks.length ? await sandboxProblem() : undefined;
   if (unconfined) problems.push(`its checks cannot run: ${unconfined}`);
