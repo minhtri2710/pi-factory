@@ -536,8 +536,9 @@ test("skipCounter detects skipped tests from pytest, vitest, jest, and go test o
 
 /**
  * A fake gh on PATH that logs each call and answers from files: no open pull request unless pr-open holds a URL; the
- * repository's labels are those in the file labels (pi-factory without it), and creating one of them fails; issue and
- * pull request URLs in the repository o/r. A bare local repository stands in for GitHub's remote.
+ * repository's labels are those in the file labels (pi-factory without it), to which created ones are added, and creating
+ * one of them again, in any case, fails; issue and pull request URLs in the repository o/r. A bare local repository stands
+ * in for GitHub's remote.
  */
 async function fakeGh(root: string) {
   const bin = join(root, "bin"), log = join(root, "gh.log"), remote = join(root, "remote.git");
@@ -546,7 +547,8 @@ async function fakeGh(root: string) {
   const body = (file: string) => "for a in \"$@\"; do [ \"$prev\" = --body-file ] && cp \"$a\" \"" + join(root, file) + "\"; prev=\"$a\"; done";
   await writeFile(join(bin, "gh"), ["#!/bin/sh", "printf '%s\\n' \"$*\" >> \"" + log + "\"", "case \"$1 $2\" in",
     "  \"pr list\") cat \"" + join(root, "pr-open") + "\" 2>/dev/null; true ;;", "  \"label list\") cat \"" + join(root, "labels") + "\" 2>/dev/null || echo pi-factory ;;",
-    "  \"label create\") if grep -qxF -- \"$3\" \"" + join(root, "labels") + "\" 2>/dev/null; then echo \"label with name $3 already exists\" >&2; exit 1; fi ;;",
+    "  \"label create\") if grep -qixF -- \"$3\" \"" + join(root, "labels") + "\" 2>/dev/null; then echo \"label with name $3 already exists\" >&2; exit 1; fi",
+    "    [ ! -f \"" + join(root, "labels") + "\" ] || printf '%s\\n' \"$3\" >> \"" + join(root, "labels") + "\" ;;",
     "  \"issue create\") " + body("issue-body") + "; echo https://github.com/o/r/issues/7 ;;",
     "  \"pr create\") " + body("pr-body") + "; echo https://github.com/o/r/pull/8 ;;",
     "  \"auth git-credential\") ;;", "  *) echo \"unexpected gh $*\" >&2; exit 9 ;;", "esac", ""].join("\n"), { mode: 0o755 });
@@ -751,6 +753,18 @@ test("publish finds its labels among 1000 in the repository", vm, async () => {
     const outcome = await runFactory({ ...s.deps, remoteOf: () => gh.remote }, factoryOf(s.repo, "\nchecks: [{ name: c, command: 'true' }]\npublish: { repo: o/r }", "propose"), "S", "manual");
     assert.equal(outcome.publication!.state, "published", outcome.publication!.detail);
     assert.deepEqual((await gh.calls()).filter((call) => call.startsWith("label create")), []);
+  } finally { gh.restore(); await rm(s.root, { recursive: true, force: true }); }
+});
+
+test("publish matches label names without regard to case, as GitHub does", vm, async () => {
+  const s = await setup();
+  const gh = await fakeGh(s.root);
+  try {
+    await writeFile(join(s.root, "labels"), "PI-Factory\npi-factory:F\nSecurity-Sensitive\n");
+    s.faux.setResponses([fauxAssistantMessage([fauxToolCall("write", { path: "src/guard/b.txt", content: "two\n" })], { stopReason: "toolUse" }), fauxAssistantMessage("report")]);
+    const outcome = await runFactory({ ...s.deps, remoteOf: () => gh.remote }, factoryOf(s.repo, "\nchecks: [{ name: c, command: 'true' }]\npublish: { repo: o/r, sensitivePaths: [src/guard], labels: [Team, team] }", "propose"), "S", "manual");
+    assert.equal(outcome.publication!.state, "published", outcome.publication!.detail);
+    assert.deepEqual((await gh.calls()).filter((call) => call.startsWith("label create")).map((call) => call.split(" --")[0]), ["label create Team"]);
   } finally { gh.restore(); await rm(s.root, { recursive: true, force: true }); }
 });
 

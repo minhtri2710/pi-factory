@@ -78,8 +78,13 @@ export async function publishRun(r: PublishRun): Promise<Publication> {
     if (ci.length) return { state: "skipped", detail: `the change touches ${ci.join(", ")}; changes under .github/ are never pushed, apply the patch by hand after review` };
     const skipped = r.checks.filter((check) => check.skipped > 0);
     const labels = labelsOf(factory, publish, files, skipped.length > 0);
-    const existing = new Set((await gh(["label", "list", "--repo", publish.repo, "--limit", "1000", "--json", "name", "--jq", ".[].name"], signal, 1024 * 1024)).split("\n").map((line) => line.trim()));
-    for (const label of labels) if (!existing.has(label)) await gh(["label", "create", label, "--repo", publish.repo, "--description", LABEL_DESCRIPTIONS[label] ?? "Proposed by pi-factory"], signal);
+    // GitHub label names are unique regardless of case.
+    const existing = new Set((await gh(["label", "list", "--repo", publish.repo, "--limit", "1000", "--json", "name", "--jq", ".[].name"], signal, 1024 * 1024)).split("\n").map((line) => line.trim().toLowerCase()));
+    for (const label of labels) {
+      if (existing.has(label.toLowerCase())) continue;
+      await gh(["label", "create", label, "--repo", publish.repo, "--description", LABEL_DESCRIPTIONS[label] ?? "Proposed by pi-factory"], signal);
+      existing.add(label.toLowerCase());
+    }
     const title = clip(`pi-factory ${factory.name}: proposal from run ${id}`, 200);
     await gitIn(r, [
       "-c",
