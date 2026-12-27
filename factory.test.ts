@@ -213,6 +213,17 @@ test("a model error Pi retried with success does not fail the run", async () => 
   } finally { await rm(s.root, { recursive: true, force: true }); }
 });
 
+test("a turn that ends aborted without the run stopping it fails the run and publishes nothing", vm, async () => {
+  const s = await setup();
+  const gh = await fakeGh(s.root);
+  try {
+    s.faux.setResponses([fauxAssistantMessage([fauxToolCall("write", { path: "b.txt", content: "two\n" })], { stopReason: "toolUse" }), fauxAssistantMessage("Half a", { stopReason: "aborted", errorMessage: "Request was aborted" })]);
+    const outcome = await runFactory({ ...s.deps, remoteOf: () => gh.remote }, factoryOf(s.repo, "\nchecks: [{ name: c, command: 'true' }]\npublish: { repo: o/r }", "propose"), "S", "manual");
+    assert.deepEqual([outcome.status, outcome.error, outcome.publication], ["error", "Request was aborted", { state: "skipped", detail: "the run ended error" }]);
+    assert.deepEqual([await gh.calls(), refs(gh.remote)], [[], []]);
+  } finally { gh.restore(); await rm(s.root, { recursive: true, force: true }); }
+});
+
 test("a progress listener that throws does not end the run", async () => {
   const s = await setup();
   try {

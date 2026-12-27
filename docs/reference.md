@@ -72,6 +72,8 @@ A check the agent runs itself with `run_check` works in the same clone: a file i
 
 ## Publishing
 
+A model turn that ends with an error no later turn follows, or aborted without the run having stopped it (budget, turn limit, timeout or cancel), ends the run `error`.
+
 `publish`: after a run that ended `done` with a change and every check passing (not timed out), this host, never the agent, offers it with the authenticated `gh` CLI. If a pull request labelled `pi-factory:<name>` is open, nothing is published and the run records "pending review".
 
 Otherwise the host ensures the labels (`pi-factory`, `pi-factory:<name>`, `security-sensitive` when the change touches a sensitive path, plus `labels`), commits the change on the resolved commit in the run's clone, pushes only branch `factory/<run id>` to `https://github.com/<repo>.git` with gh's credentials, opens an issue (the inputs as signal, the model's report marked untrusted, run id, cost), then a pull request into `base` whose body starts `Fixes #<issue>` with the checks, diffstat and cost. A check whose output is node --test's (spec or TAP reporter) is read for skipped tests while it runs: when any check skipped tests, the pull request lists each skipped test with its reason under "Skipped in the sandbox" and both get the label `needs-local-tests`.
