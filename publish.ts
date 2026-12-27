@@ -29,9 +29,10 @@ export const fenced = (text: string) => { const ticks = "`".repeat(Math.max(3, .
 /** The https remote of a GitHub repository, pushed to with gh's credentials. */
 export const githubRemote = (repo: string) => `https://github.com/${repo}.git`;
 
-async function gh(args: string[], signal?: AbortSignal) {
-  const result = await run("gh", args, { cwd: "/", signal, timeoutMs: GH_MS });
-  if (result.code !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")} exited ${result.code}${result.timedOut ? " (timed out)" : ""}: ${result.output.trim().slice(-500)}`);
+/** gh on this host; `output` is the end of what it printed, or with `maxBytes` its stdout from the start. */
+async function gh(args: string[], signal?: AbortSignal, maxBytes?: number) {
+  const result = await run("gh", args, { cwd: "/", signal, timeoutMs: GH_MS, ...maxBytes ? { maxBytes } : {} });
+  if (result.code !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")} exited ${result.code}${result.timedOut ? " (timed out)" : ""}: ${(maxBytes ? result.stderr! : result.output).trim().slice(-500)}`);
   return result.output;
 }
 /** git in the run's clone, never asking for a password on a terminal. */
@@ -77,7 +78,7 @@ export async function publishRun(r: PublishRun): Promise<Publication> {
     if (ci.length) return { state: "skipped", detail: `the change touches ${ci.join(", ")}; changes under .github/ are never pushed, apply the patch by hand after review` };
     const skipped = r.checks.filter((check) => check.skipped > 0);
     const labels = labelsOf(factory, publish, files, skipped.length > 0);
-    const existing = new Set((await gh(["label", "list", "--repo", publish.repo, "--limit", "1000", "--json", "name", "--jq", ".[].name"], signal)).split("\n").map((line) => line.trim()));
+    const existing = new Set((await gh(["label", "list", "--repo", publish.repo, "--limit", "1000", "--json", "name", "--jq", ".[].name"], signal, 1024 * 1024)).split("\n").map((line) => line.trim()));
     for (const label of labels) if (!existing.has(label)) await gh(["label", "create", label, "--repo", publish.repo, "--description", LABEL_DESCRIPTIONS[label] ?? "Proposed by pi-factory"], signal);
     const title = clip(`pi-factory ${factory.name}: proposal from run ${id}`, 200);
     await gitIn(r, [

@@ -513,8 +513,9 @@ test("skipCounter detects skipped tests from pytest, vitest, jest, and go test o
 });
 
 /**
- * A fake gh on PATH that logs each call and answers from files: no open pull request unless pr-open holds a URL; issue
- * and pull request URLs in the repository o/r. A bare local repository stands in for GitHub's remote.
+ * A fake gh on PATH that logs each call and answers from files: no open pull request unless pr-open holds a URL; the
+ * repository's labels are those in the file labels (pi-factory without it), and creating one of them fails; issue and
+ * pull request URLs in the repository o/r. A bare local repository stands in for GitHub's remote.
  */
 async function fakeGh(root: string) {
   const bin = join(root, "bin"), log = join(root, "gh.log"), remote = join(root, "remote.git");
@@ -522,7 +523,8 @@ async function fakeGh(root: string) {
   execFileSync("git", ["init", "-q", "--bare", remote]);
   const body = (file: string) => "for a in \"$@\"; do [ \"$prev\" = --body-file ] && cp \"$a\" \"" + join(root, file) + "\"; prev=\"$a\"; done";
   await writeFile(join(bin, "gh"), ["#!/bin/sh", "printf '%s\\n' \"$*\" >> \"" + log + "\"", "case \"$1 $2\" in",
-    "  \"pr list\") cat \"" + join(root, "pr-open") + "\" 2>/dev/null; true ;;", "  \"label list\") echo pi-factory ;;", "  \"label create\") ;;",
+    "  \"pr list\") cat \"" + join(root, "pr-open") + "\" 2>/dev/null; true ;;", "  \"label list\") cat \"" + join(root, "labels") + "\" 2>/dev/null || echo pi-factory ;;",
+    "  \"label create\") if grep -qxF -- \"$3\" \"" + join(root, "labels") + "\" 2>/dev/null; then echo \"label with name $3 already exists\" >&2; exit 1; fi ;;",
     "  \"issue create\") " + body("issue-body") + "; echo https://github.com/o/r/issues/7 ;;",
     "  \"pr create\") " + body("pr-body") + "; echo https://github.com/o/r/pull/8 ;;",
     "  \"auth git-credential\") ;;", "  *) echo \"unexpected gh $*\" >&2; exit 9 ;;", "esac", ""].join("\n"), { mode: 0o755 });
@@ -714,6 +716,19 @@ test("publish: failed checks or no change publish nothing; an open pull request 
     assert.equal(broken.publication!.state, "failed");
     assert.match(broken.publication!.detail, /git push exited/);
     assert.equal(broken.publication!.issueUrl, undefined, "no issue is opened when the branch could not be pushed");
+  } finally { gh.restore(); await rm(s.root, { recursive: true, force: true }); }
+});
+
+test("publish finds its labels among 1000 in the repository", vm, async () => {
+  const s = await setup();
+  const gh = await fakeGh(s.root);
+  try {
+    const others = Array.from({ length: 998 }, (_, i) => ("area: " + i + " ").padEnd(50, "x"));
+    await writeFile(join(s.root, "labels"), ["pi-factory", "pi-factory:f", ...others, ""].join("\n"));
+    s.faux.setResponses([fauxAssistantMessage([fauxToolCall("write", { path: "b.txt", content: "two\n" })], { stopReason: "toolUse" }), fauxAssistantMessage("report")]);
+    const outcome = await runFactory({ ...s.deps, remoteOf: () => gh.remote }, factoryOf(s.repo, "\nchecks: [{ name: c, command: 'true' }]\npublish: { repo: o/r }", "propose"), "S", "manual");
+    assert.equal(outcome.publication!.state, "published", outcome.publication!.detail);
+    assert.deepEqual((await gh.calls()).filter((call) => call.startsWith("label create")), []);
   } finally { gh.restore(); await rm(s.root, { recursive: true, force: true }); }
 });
 
