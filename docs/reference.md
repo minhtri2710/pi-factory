@@ -62,7 +62,7 @@ A failed attempt (non-zero exit, timeout or VM error) closes its microVM, remove
 
 When every attempt fails the run stops before the model with each attempt's exit, timeout and output tail; the run records how many attempts it made (`factory_read` view `run`). Afterwards the clone must be clean apart from ignored files (node_modules), or the run stops, so the patch holds only the agent's change.
 
-The checks then run offline over what setup installed.
+The checks then run offline over what setup installed. A `.git` that setup left inside the clone (a dependency cloned from git, a submodule) is removed before the agent starts, and its files stay (see Sandbox). When a check then fails, the run's error names those folders; its status is unchanged.
 
 ## What the patch holds
 

@@ -801,11 +801,6 @@ test("publish finds its labels among 1000 in the repository", vm, async () => {
   } finally { gh.restore(); await rm(s.root, { recursive: true, force: true }); }
 });
 
-test("publish.labels are names without surrounding spaces, as the repository lists them", () => {
-  const published = parseFactory("p", front(PROPOSE + "\npublish: { repo: o/r, labels: ['team ', 'area: ui  '] }"));
-  assert.deepEqual(published.publish!.labels, ["team", "area: ui"]);
-});
-
 test("publish accepts a label the list did not reach, past its 1000", vm, async () => {
   const s = await setup();
   const gh = await fakeGh(s.root);
@@ -816,6 +811,31 @@ test("publish accepts a label the list did not reach, past its 1000", vm, async 
     const outcome = await runFactory({ ...s.deps, remoteOf: () => gh.remote }, factoryOf(s.repo, "\nchecks: [{ name: c, command: 'true' }]\npublish: { repo: o/r }", "propose"), "S", "manual");
     assert.equal(outcome.publication!.state, "published", outcome.publication!.detail);
   } finally { gh.restore(); await rm(s.root, { recursive: true, force: true }); }
+});
+
+test("publish.labels are names without surrounding spaces, as the repository lists them", () => {
+  const published = parseFactory("p", front(PROPOSE + "\npublish: { repo: o/r, labels: ['team ', 'area: ui  '] }"));
+  assert.deepEqual(published.publish!.labels, ["team", "area: ui"]);
+});
+
+test("a failed check names the repositories setup left, which the run removes", vm, async () => {
+  const s = await setup();
+  try {
+    await writeFile(join(s.repo, ".gitignore"), "node_modules/\n");
+    s.git("add", "."); s.git("commit", "-qm", "ignore deps");
+    const install = async (ws: any) => { await mkdir(join(ws.work, "node_modules", "dep", ".git"), { recursive: true }); return { code: 0, output: "", timedOut: false }; };
+    const run = async (command: string) => {
+      s.faux.setResponses([fauxAssistantMessage("ok")]);
+      const fake = fakeSetup([install]);
+      return runFactory({ ...s.deps, setupSandbox: fake.open }, factoryOf(s.repo, "\nsetup: [npm ci]\nchecks: [{ name: c, command: '" + command + "' }]", "verify"), "S", "manual");
+    };
+    const failed = await run("test -d node_modules/dep/.git");
+    assert.deepEqual([failed.status, failed.checks[0]!.code], ["done", 1]);
+    assert.match(failed.error!, /setup left a git repository in "node_modules\/dep";.*removes.*check/);
+    assert.equal(row(s.data, failed.id).error, failed.error);
+    const passed = await run("true");
+    assert.deepEqual([passed.status, passed.error], ["done", undefined]);
+  } finally { await rm(s.root, { recursive: true, force: true }); }
 });
 
 test("publish matches label names without regard to case, as GitHub does", vm, async () => {

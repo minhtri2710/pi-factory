@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, rmSync } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir, uptime } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { StringEnum, type Api, type Model, type Usage } from "@earendil-works/pi-ai";
@@ -244,6 +244,17 @@ export function skipCounter() {
   };
 }
 
+/** The folders under `dir` that hold a `.git`, which host git removes (see workspaceGit). Links are not followed. */
+async function repositoriesIn(dir: string, at = ""): Promise<string[]> {
+  // Only for a hint, so a folder that cannot be listed is passed over.
+  const entries = await readdir(join(dir, at), { withFileTypes: true }).catch(() => []);
+  const found = await Promise.all(entries.map((entry) =>
+    entry.name.toLowerCase() === ".git" ? [at || "."]
+    : entry.isDirectory() ? repositoriesIn(dir, join(at, entry.name))
+    : []));
+  return found.flat();
+}
+
 /**
  * Runs the factory's setup commands in order in a sandbox from `open`, the whole list within limits.setupMinutes. A
  * failure (non-zero exit, timeout, or a sandbox error) closes that sandbox, removes what the repository ignores (what
@@ -361,6 +372,7 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
   let turns = 0, toolCalls = 0, toolErrors = 0, setupAttempts = 0, usage = zeroUsage();
   let workspace: string | undefined, workspaceRemoved = true;
   let boxes: Boxes | undefined;
+  let repositories: string[] = [];
   try {
     workspace = await mkdtemp(join(workRoot, "pi-factory-"));
     workspaceRemoved = false;
@@ -384,6 +396,8 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
         checkpointRun(deps.dataDir, id, { phase: "setup", setupAttempts: n });
         deps.onProgress?.(`${id}: setup attempt ${n}/${SETUP_ATTEMPTS}: ${command}`);
       });
+      // Before the first host git below removes them.
+      repositories = (await repositoriesIn(ws.work)).sort();
       // The patch is the agent's change against the commit: setup may only add what the repository ignores (node_modules).
       const dirty = (await git(workspace, workspaceGit(ws, ["status", "--porcelain", "--untracked-files=all"]), controller.signal)).trim();
       if (dirty) throw new Error(`setup changed files the repository tracks or does not ignore, which would end up in the patch: ${dirty.split("\n").slice(0, 5).join(", ")}`);
@@ -468,6 +482,12 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
       await git(workspace, workspaceGit(ws, ["read-tree", tree]), controller.signal);
     }
     status = stop ?? (error ? "error" : "done");
+    // A hint, not a failure of its own: the run keeps its status.
+    if (repositories.length && checks.some((check) => check.code !== 0 || check.timedOut)) {
+      const named = repositories.slice(0, 3).map((path) => JSON.stringify(path)).join(", ");
+      const hint = `setup left a git repository in ${named}${repositories.length > 3 ? ` and ${repositories.length - 3} more` : ""}; the run removes every .git in its clone, so a check that needs one fails`;
+      error = error ? `${error}; ${hint}` : hint;
+    }
     if (factory.publish) {
       checkpointRun(deps.dataDir, id, { phase: "publish" });
       const failed = checks.filter((check) => check.code !== 0 || check.timedOut).map((check) => check.name);
