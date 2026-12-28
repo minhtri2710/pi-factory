@@ -114,7 +114,7 @@ export function parseFactory(name: string, source: string): Factory {
       if (typeof base !== "string" || !BRANCH.test(base) || base.includes("..") || base.startsWith("factory/")) throw new Error("publish.base must be a branch name outside factory/");
       const labels = list(raw.labels, "publish.labels", 10).map((label, index) => {
         if (typeof label !== "string" || !LABEL.test(label)) throw new Error(`publish.labels[${index}] must be a label of at most 50 letters, digits, spaces and ._:/-`);
-        return label;
+        return label.trimEnd();
       });
       const sensitivePaths = list(raw.sensitivePaths, "publish.sensitivePaths", 50).map((path, index) => {
         if (

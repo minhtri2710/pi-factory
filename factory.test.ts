@@ -801,6 +801,11 @@ test("publish finds its labels among 1000 in the repository", vm, async () => {
   } finally { gh.restore(); await rm(s.root, { recursive: true, force: true }); }
 });
 
+test("publish.labels are names without surrounding spaces, as the repository lists them", () => {
+  const published = parseFactory("p", front(PROPOSE + "\npublish: { repo: o/r, labels: ['team ', 'area: ui  '] }"));
+  assert.deepEqual(published.publish!.labels, ["team", "area: ui"]);
+});
+
 test("publish matches label names without regard to case, as GitHub does", vm, async () => {
   const s = await setup();
   const gh = await fakeGh(s.root);
