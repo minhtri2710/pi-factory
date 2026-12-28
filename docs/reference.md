@@ -72,7 +72,7 @@ A check the agent runs itself with `run_check` works in the same clone: a file i
 
 ## Publishing
 
-A model turn that ends with an error no later turn follows, or aborted without the run having stopped it (budget, turn limit, timeout or cancel), ends the run `error`.
+A model turn that ends with an error no later turn follows, cut because the answer was too long, or aborted without the run having stopped it (budget, turn limit, timeout or cancel), ends the run `error`. Pi does not run the tool calls of a cut turn and asks the model again; when a complete turn follows, the cut one does not fail the run.
 
 `publish`: after a run that ended `done` with a change and every check passing (not timed out), this host, never the agent, offers it with the authenticated `gh` CLI. If a pull request labelled `pi-factory:<name>` is open, nothing is published and the run records "pending review".
 

@@ -235,6 +235,28 @@ test("a turn that ends in an error without a message fails the run", async () =>
   } finally { await rm(s.root, { recursive: true, force: true }); }
 });
 
+test("a run that ends on an answer cut for length fails and publishes nothing", vm, async () => {
+  const s = await setup();
+  const gh = await fakeGh(s.root);
+  try {
+    s.faux.setResponses([fauxAssistantMessage([fauxToolCall("write", { path: "b.txt", content: "two\n" })], { stopReason: "toolUse" }), fauxAssistantMessage("Half a", { stopReason: "length" })]);
+    const outcome = await runFactory({ ...s.deps, remoteOf: () => gh.remote }, factoryOf(s.repo, "\nchecks: [{ name: c, command: 'true' }]\npublish: { repo: o/r }", "propose"), "S", "manual");
+    assert.deepEqual([outcome.status, outcome.error, outcome.publication], ["error", "the model's answer was cut because it was too long", { state: "skipped", detail: "the run ended error" }]);
+    assert.deepEqual([await gh.calls(), refs(gh.remote)], [[], []]);
+  } finally { gh.restore(); await rm(s.root, { recursive: true, force: true }); }
+});
+
+test("a cut turn whose tool calls Pi fails, followed by a complete answer, does not fail the run", async () => {
+  const s = await setup();
+  try {
+    s.faux.setResponses([fauxAssistantMessage([fauxToolCall("ls", {})], { stopReason: "length" }), fauxAssistantMessage("All good.")]);
+    const outcome = await runFactory(s.deps, factoryOf(s.repo), "S", "manual");
+    assert.deepEqual([outcome.status, outcome.error, outcome.report], ["done", undefined, "All good."]);
+    const stored = row(s.data, outcome.id);
+    assert.deepEqual([stored.turns, stored.tool_calls, stored.tool_errors], [2, 1, 1]);
+  } finally { await rm(s.root, { recursive: true, force: true }); }
+});
+
 test("a progress listener that throws does not end the run", async () => {
   const s = await setup();
   try {

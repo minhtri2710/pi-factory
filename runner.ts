@@ -418,10 +418,12 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
         if (event.type === "message_end" && event.message.role === "assistant") {
           turns++;
           if (event.message.usage) usage = addUsage(usage, event.message.usage);
-          // Pi retries a failed request, so only an error no later turn followed is the run's. A turn aborted without the
-          // run stopping it is unfinished work, so it is one too.
+          // Pi retries a failed request and goes on after a cut turn's tool calls, so only an error no later turn followed is
+          // the run's. A turn cut for length, or aborted without the run stopping it, is unfinished work, so it is one too.
           const { stopReason, errorMessage } = event.message;
-          turnError = stopReason === "error" ? errorMessage || "the model's turn failed" : stopReason === "aborted" && !stop ? errorMessage || "the model's turn was aborted" : undefined;
+          turnError = stopReason === "error" ? errorMessage || "the model's turn failed"
+            : stopReason === "length" ? "the model's answer was cut because it was too long"
+            : stopReason === "aborted" && !stop ? errorMessage || "the model's turn was aborted" : undefined;
           if (usage.cost.total >= factory.limits.maxCostUsd) halt("budget");
           else if (turns >= factory.limits.maxTurns && event.message.stopReason === "toolUse") halt("turn_limit");
         } else if (event.type === "tool_execution_end") { toolCalls++; if (event.isError) toolErrors++; }
