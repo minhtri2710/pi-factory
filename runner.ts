@@ -425,7 +425,8 @@ export async function runFactory(deps: RunDeps, factory: Factory, source: string
             : stopReason === "length" ? "the model's answer was cut because it was too long"
             : stopReason === "aborted" && !stop ? errorMessage || "the model's turn was aborted" : undefined;
           if (usage.cost.total >= factory.limits.maxCostUsd) halt("budget");
-          else if (turns >= factory.limits.maxTurns && event.message.stopReason === "toolUse") halt("turn_limit");
+          // Pi goes on after a turn that asked for tools, a cut one included.
+          else if (turns >= factory.limits.maxTurns && (stopReason === "toolUse" || (stopReason === "length" && event.message.content.some((part: any) => part.type === "toolCall")))) halt("turn_limit");
         } else if (event.type === "tool_execution_end") { toolCalls++; if (event.isError) toolErrors++; }
       });
       deps.onProgress?.(`${id}: running ${factory.model}`);

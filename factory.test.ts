@@ -257,6 +257,17 @@ test("a cut turn whose tool calls Pi fails, followed by a complete answer, does 
   } finally { await rm(s.root, { recursive: true, force: true }); }
 });
 
+test("a cut turn with tool calls counts toward the turn limit, since Pi goes on after it", async () => {
+  const s = await setup();
+  try {
+    s.faux.setResponses([fauxAssistantMessage([fauxToolCall("ls", {})], { stopReason: "length" }), fauxAssistantMessage("Past the limit.")]);
+    const factory = factoryOf(s.repo);
+    const outcome = await runFactory(s.deps, { ...factory, limits: { ...factory.limits, maxTurns: 1 } }, "S", "manual");
+    assert.equal(outcome.status, "turn_limit");
+    assert.equal(s.faux.getPendingResponseCount(), 1, "no request past the limit");
+  } finally { await rm(s.root, { recursive: true, force: true }); }
+});
+
 test("a progress listener that throws does not end the run", async () => {
   const s = await setup();
   try {
