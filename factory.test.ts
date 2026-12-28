@@ -581,7 +581,7 @@ test("skipCounter detects skipped tests from pytest, vitest, jest, and go test o
 
 /**
  * A fake gh on PATH that logs each call and answers from files: no open pull request unless pr-open holds a URL; the
- * repository's labels are those in the file labels (pi-factory without it), to which created ones are added, and creating
+ * repository's labels are those in the file labels (pi-factory without it), listed up to --limit, to which created ones are added, and creating
  * one of them again, in any case, fails; issue and pull request URLs in the repository o/r. A bare local repository stands
  * in for GitHub's remote.
  */
@@ -591,8 +591,8 @@ async function fakeGh(root: string) {
   execFileSync("git", ["init", "-q", "--bare", remote]);
   const body = (file: string) => "for a in \"$@\"; do [ \"$prev\" = --body-file ] && cp \"$a\" \"" + join(root, file) + "\"; prev=\"$a\"; done";
   await writeFile(join(bin, "gh"), ["#!/bin/sh", "printf '%s\\n' \"$*\" >> \"" + log + "\"", "case \"$1 $2\" in",
-    "  \"pr list\") cat \"" + join(root, "pr-open") + "\" 2>/dev/null; true ;;", "  \"label list\") cat \"" + join(root, "labels") + "\" 2>/dev/null || echo pi-factory ;;",
-    "  \"label create\") if grep -qixF -- \"$3\" \"" + join(root, "labels") + "\" 2>/dev/null; then echo \"label with name $3 already exists\" >&2; exit 1; fi",
+    "  \"pr list\") cat \"" + join(root, "pr-open") + "\" 2>/dev/null; true ;;", "  \"label list\") head -n \"$6\" \"" + join(root, "labels") + "\" 2>/dev/null || echo pi-factory ;;",
+    "  \"label create\") if grep -qixF -- \"$3\" \"" + join(root, "labels") + "\" 2>/dev/null; then echo \"label with name \\\"$3\\\" already exists; use \\`--force\\` to update its color and description\" >&2; exit 1; fi",
     "    [ ! -f \"" + join(root, "labels") + "\" ] || printf '%s\\n' \"$3\" >> \"" + join(root, "labels") + "\" ;;",
     "  \"issue create\") " + body("issue-body") + "; echo https://github.com/o/r/issues/7 ;;",
     "  \"pr create\") " + body("pr-body") + "; echo https://github.com/o/r/pull/8 ;;",
@@ -804,6 +804,18 @@ test("publish finds its labels among 1000 in the repository", vm, async () => {
 test("publish.labels are names without surrounding spaces, as the repository lists them", () => {
   const published = parseFactory("p", front(PROPOSE + "\npublish: { repo: o/r, labels: ['team ', 'area: ui  '] }"));
   assert.deepEqual(published.publish!.labels, ["team", "area: ui"]);
+});
+
+test("publish accepts a label the list did not reach, past its 1000", vm, async () => {
+  const s = await setup();
+  const gh = await fakeGh(s.root);
+  try {
+    const others = Array.from({ length: 1000 }, (_, i) => "area: " + i);
+    await writeFile(join(s.root, "labels"), [...others, "pi-factory", "pi-factory:f", ""].join("\n"));
+    s.faux.setResponses([fauxAssistantMessage([fauxToolCall("write", { path: "b.txt", content: "two\n" })], { stopReason: "toolUse" }), fauxAssistantMessage("report")]);
+    const outcome = await runFactory({ ...s.deps, remoteOf: () => gh.remote }, factoryOf(s.repo, "\nchecks: [{ name: c, command: 'true' }]\npublish: { repo: o/r }", "propose"), "S", "manual");
+    assert.equal(outcome.publication!.state, "published", outcome.publication!.detail);
+  } finally { gh.restore(); await rm(s.root, { recursive: true, force: true }); }
 });
 
 test("publish matches label names without regard to case, as GitHub does", vm, async () => {

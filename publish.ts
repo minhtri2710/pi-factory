@@ -82,7 +82,9 @@ export async function publishRun(r: PublishRun): Promise<Publication> {
     const existing = new Set((await gh(["label", "list", "--repo", publish.repo, "--limit", "1000", "--json", "name", "--jq", ".[].name"], signal, 1024 * 1024)).split("\n").map((line) => line.trim().toLowerCase()));
     for (const label of labels) {
       if (existing.has(label.toLowerCase())) continue;
-      await gh(["label", "create", label, "--repo", publish.repo, "--description", LABEL_DESCRIPTIONS[label] ?? "Proposed by pi-factory"], signal);
+      await gh(["label", "create", label, "--repo", publish.repo, "--description", LABEL_DESCRIPTIONS[label] ?? "Proposed by pi-factory"], signal)
+        // The list stops at 1000, so a label past it looks missing; that it exists is all this needs.
+        .catch((error: Error) => { if (!/label with name .* already exists/.test(error.message)) throw error; });
       existing.add(label.toLowerCase());
     }
     const title = clip(`pi-factory ${factory.name}: proposal from run ${id}`, 200);
