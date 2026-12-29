@@ -174,7 +174,7 @@ test("/factory run returns once the run is approved, so /factory cancel can stop
   } finally { await e.done(); }
 });
 
-test("session_shutdown other than a reload cancels a run and waits until its files are gone and it is stored", async () => {
+test("session_shutdown other than a reload cancels a run and waits until its files are gone and it is stored", async (t) => {
   const e = await load({ hasUI: true });
   try {
     const model = waitingModel(e);
@@ -182,7 +182,10 @@ test("session_shutdown other than a reload cancels a run and waits until its fil
     await model.asked;
     const workspace = stored(e).workspace_path!;
     assert.ok(existsSync(workspace));
+    // Without the clock, the wait ends only when the run does, not at its limit on a busy machine.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     await e.handlers.session_shutdown({ reason: "quit" });
+    t.mock.timers.reset();
     assert.equal(stored(e).status, "cancelled");
     assert.equal(existsSync(workspace), false);
   } finally { await e.done(); }

@@ -237,9 +237,10 @@ test("budget, turn limit, a model without price, and a cancel stored by another 
     await context.test("a cancel stored by another process stops a run and kills its check", vm, async () => {
       t.faux.setResponses([fauxAssistantMessage([fauxToolCall("run_check", { name: "slow" })], { stopReason: "toolUse" })]);
       let id = "";
+      const sleepMs = 60_000;
       // The check runs in the run's clone: a marker it writes there is the event that its microVM is up and the check is
       // running, so the cancel below reaches a run busy in its check, whatever the load on the host.
-      const running = runFactory({ ...t.deps, onStart: (started) => { id = started; } }, factoryOf(t.repo, "\nchecks: [{ name: slow, command: touch check-running && sleep 30 }]", "verify"), "S", "manual");
+      const running = runFactory({ ...t.deps, onStart: (started) => { id = started; } }, factoryOf(t.repo, "\nchecks: [{ name: slow, command: touch check-running && sleep " + sleepMs / 1000 + " }]", "verify"), "S", "manual");
       // The clone is <work>/pi-factory-*/repo, and only it is writable from the check's microVM.
       const marker = async () => (await readdir(t.work)).some((dir) => existsSync(join(t.work, dir, "repo", "check-running")));
       let watching = true;
@@ -257,7 +258,7 @@ test("budget, turn limit, a model without price, and a cancel stored by another 
       withStore(t.data, (db) => db.prepare("UPDATE runs SET cancel = 1 WHERE id = ?").run(id));
       const outcome = await running;
       assert.equal(outcome.status, "cancelled");
-      assert.ok(Date.now() - started < 5000, "the check's sleep was killed");
+      assert.ok(Date.now() - started < sleepMs, "the run ended before the check's sleep could, so it was killed");
     });
     assert.deepEqual(await readdir(t.work), []);
   } finally { await rm(t.root, { recursive: true, force: true }); }
