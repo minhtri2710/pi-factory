@@ -117,14 +117,11 @@ export function parseFactory(name: string, source: string): Factory {
         return label.trimEnd();
       });
       const sensitivePaths = list(raw.sensitivePaths, "publish.sensitivePaths", 50).map((path, index) => {
-        if (
-          typeof path !== "string" ||
-          !path ||
-          path.length > 500 ||
-          isAbsolute(path) ||
-          path.split("/").some((part) => part === ".." || part === "."))
+        const trimmed = typeof path === "string" ? path.replace(/\/+$/, "") : "";
+        // Matched against git's paths, which have no empty part: a path with one would mark nothing as sensitive.
+        if (trimmed.length > 500 || trimmed.split("/").some((part) => ["", ".", ".."].includes(part)))
           throw new Error(`publish.sensitivePaths[${index}] must be a relative path inside the repository`);
-        return path.replace(/\/+$/, "");
+        return trimmed;
       });
       publish = { repo: raw.repo, base, labels, sensitivePaths };
     }

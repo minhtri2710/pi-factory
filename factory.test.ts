@@ -496,6 +496,7 @@ test("FACTORY.md inputs, setup and publish: argv without a shell, setup a list, 
     [PROPOSE + "\npublish: { repo: o/r, base: factory/x }", /outside factory\//],
     [PROPOSE + "\npublish: { repo: o/r, merge: true }", /unknown field publish.merge/],
     [PROPOSE + "\npublish: { repo: o/r, sensitivePaths: [../x] }", /relative path inside/],
+    [PROPOSE + "\npublish: { repo: o/r, sensitivePaths: [src//guard] }", /relative path inside/],
   ];
   for (const [fields, error] of bad) assert.throws(() => parseFactory("f", front(fields)), error, fields);
 });
