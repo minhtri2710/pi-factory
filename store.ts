@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
  * The factory database: each run with the definition it ran (its FACTORY.md as read at the start), the output of its
  * host inputs, how many setup attempts it made, its checkpointed phase and temp workspace path, its outcome and report,
  * and what was published from it; and per factory whether unattended runs are enabled, pinned to the definition's hash
- * when enabled. A v3 database is migrated in place to v4; any other version is dropped and recreated.
+ * when enabled. A database of another version is dropped and recreated.
  */
 const VERSION = 4;
 const SCHEMA = `
@@ -25,22 +25,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS runs_one_running ON runs(factory) WHERE status
 CREATE TABLE IF NOT EXISTS enabled (factory TEXT PRIMARY KEY, hash TEXT NOT NULL, at INTEGER NOT NULL);
 `;
 
-function migrateV3ToV4(db: DatabaseSync) {
-  const columns = new Set((db.prepare("PRAGMA table_info(runs)").all() as { name: string }[]).map((col) => col.name));
-  if (!columns.has("phase")) db.exec("ALTER TABLE runs ADD COLUMN phase TEXT");
-  if (!columns.has("workspace_path")) db.exec("ALTER TABLE runs ADD COLUMN workspace_path TEXT");
-  if (!columns.has("updated")) db.exec("ALTER TABLE runs ADD COLUMN updated INTEGER");
-  const now = Date.now();
-  const running = rows<{ id: string; factory: string }>(db.prepare("SELECT id, factory FROM runs WHERE status = 'running' ORDER BY created DESC, rowid DESC").all());
-  const seen = new Set<string>();
-  const markDuplicate = db.prepare("UPDATE runs SET status = 'interrupted', ended = COALESCE(ended, ?), updated = ?, error = COALESCE(error, 'superseded duplicate running row during v4 migration') WHERE id = ?");
-  for (const row of running) {
-    if (seen.has(row.factory)) markDuplicate.run(now, now, row.id);
-    else seen.add(row.factory);
-  }
-  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS runs_one_running ON runs(factory) WHERE status = 'running'; PRAGMA user_version=${VERSION};`);
-}
-
 export function withStore<T>(dir: string, fn: (db: DatabaseSync) => T): T {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(dir, "factory.sqlite"));
@@ -51,8 +35,7 @@ export function withStore<T>(dir: string, fn: (db: DatabaseSync) => T): T {
       db.exec("BEGIN IMMEDIATE");
       try {
         const version = Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
-        if (version === 3) migrateV3ToV4(db);
-        else if (version !== VERSION) db.exec(`DROP TABLE IF EXISTS runs; DROP TABLE IF EXISTS enabled; PRAGMA user_version=${VERSION};`);
+        if (version !== VERSION) db.exec(`DROP TABLE IF EXISTS runs; DROP TABLE IF EXISTS enabled; PRAGMA user_version=${VERSION};`);
         db.exec("COMMIT");
       } catch (error) { db.exec("ROLLBACK"); throw error; }
     }
