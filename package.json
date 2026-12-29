@@ -23,6 +23,12 @@
     "@earendil-works/pi-coding-agent": ">=1.11.0",
     "typebox": ">=1.4.7"
   },
+  "files": [
+    "*.ts",
+    "!*.test.ts",
+    "!*.test-util.ts",
+    "docs/reference.md"
+  ],
   "pi": {
     "extensions": [
       "./index.ts"
