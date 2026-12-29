@@ -6,7 +6,7 @@ import type { Factory, Publish } from "./definitions.ts";
 
 /** What a run published: `state` says why it stopped where it did; the URLs are what exists on GitHub. */
 export type Publication = { state: "published" | "pending review" | "skipped" | "failed"; detail: string; issueUrl?: string; prUrl?: string };
-export type PublishRun = {
+type PublishRun = {
   id: string;
   factory: Factory;
   publish: Publish;
@@ -54,7 +54,7 @@ const LABEL_DESCRIPTIONS: Record<string, string> = { "security-sensitive": "Touc
  * The labels of a run's issue and pull request: security-sensitive when the change touches one of the factory's sensitive
  * paths, needs-local-tests when a check skipped tests (those the sandbox cannot run).
  */
-export function labelsOf(factory: Factory, publish: Publish, files: string[], skipped: boolean) {
+function labelsOf(factory: Factory, publish: Publish, files: string[], skipped: boolean) {
   const sensitive = files.some((file) => publish.sensitivePaths.some((path) => file === path || file.startsWith(path + "/")));
   return [...new Set(["pi-factory", `pi-factory:${factory.name}`, ...sensitive ? ["security-sensitive"] : [], ...skipped ? ["needs-local-tests"] : [], ...publish.labels])];
 }

@@ -1012,7 +1012,7 @@ test("reaping an interrupted run removes the pi-factory-* workspace it left in t
     const paths: Record<string, string> = { own, gone: join(s.work, "pi-factory-gone"), outside, link: join(s.work, "pi-factory-link"), other: join(s.work, "not-factory") };
     await mkdir(paths.other!);
     withStore(s.data, (db) => { for (const [name, path] of Object.entries(paths)) db.prepare("INSERT INTO runs (id, factory, trigger, status, created, pid, source, model, workspace_path) VALUES (?, ?, 'manual', 'running', 0, ?, 'S', 'faux/m', ?)").run(name, name, dead, path); });
-    reapRuns(s.data, s.work, () => false);
+    reapRuns(s.data, s.work);
     const stored = (id: string) => [row(s.data, id).status, row(s.data, id).workspace_path, row(s.data, id).error];
     assert.deepEqual(stored("own"), ["interrupted", null, "the process running it ended"]);
     assert.equal(existsSync(own), false);

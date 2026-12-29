@@ -266,7 +266,7 @@ const checkSummary = (check: CheckResult) => ({
 
 export default function (pi: ExtensionAPI) {
   const spend = (ctx: ExtensionContext) => (provider: string, model: string, usage: any) => reach(pi, ctx, (pi) => pi.appendUsage({ kind: "factory", provider, model, usage }));
-  const reap = () => reapRuns(dataDir(), tmpdir(), (id) => live.has(id));
+  const reap = () => reapRuns(dataDir(), tmpdir());
 
   async function read(params: { view: "list" | "show" | "runs" | "run"; id?: string; limit?: number }) {
     reap();

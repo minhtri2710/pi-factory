@@ -13,10 +13,10 @@ export const MODES = {
 } as const;
 export type Mode = keyof typeof MODES;
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-export const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const CRON_FIELD = /^[0-9*,/-]+$/;
 
-/** A command the harness runs in a microVM over the clone (see sandbox.ts); `network` gives it public HTTP(S). */
+/** A command the harness runs in a microVM over the clone (see pi-durable-shared's sandbox); `network` gives it public HTTP(S). */
 export type Check = { name: string; command: string; network: boolean };
 /** A program the harness runs on the host before the model, without a shell; its stdout goes into the prompt as untrusted data. */
 export type Input = { name: string; argv: string[] };
