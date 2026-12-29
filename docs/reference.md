@@ -76,7 +76,7 @@ A model turn that ends with an error no later turn follows, cut because the answ
 
 `publish`: after a run that ended `done` with a change and every check passing (not timed out), this host, never the agent, offers it with the authenticated `gh` CLI. If a pull request labelled `pi-factory:<name>` is open, nothing is published and the run records "pending review".
 
-Otherwise the host ensures the labels (`pi-factory`, `pi-factory:<name>`, `security-sensitive` when the change touches a sensitive path, plus `labels`; names are compared without regard to case, and one gh says already exists is used as it is), commits the change on the resolved commit in the run's clone, pushes only branch `factory/<run id>` to `https://github.com/<repo>.git` with gh's credentials, opens an issue (the inputs as signal, the model's report marked untrusted, run id, cost), then a pull request into `base` whose body starts `Fixes #<issue>` with the checks, diffstat and cost. A check whose output is node --test's (spec or TAP reporter) is read for skipped tests while it runs: when any check skipped tests, the pull request lists each skipped test with its reason under "Skipped in the sandbox" and both get the label `needs-local-tests`.
+Otherwise the host ensures the labels (`pi-factory`, `pi-factory:<name>`, `security-sensitive` when the change touches a sensitive path, plus `labels`; names are compared without regard to case, and one gh says already exists is used as it is), commits the change on the resolved commit in the run's clone, pushes only branch `factory/<run id>` to `https://github.com/<repo>.git` with gh's credentials, opens an issue (the inputs as signal, the model's report marked untrusted, run id, cost), then a pull request into `base` whose body starts `Fixes #<issue>` with the checks, diffstat and cost. A check whose output is node --test's (spec or TAP reporter), pytest's, vitest's, jest's or go test's is read for skipped tests while it runs: when any check skipped tests, the pull request lists each skipped test, at most 100 per check, with its reason if the output gives one, under "Skipped in the sandbox" and both get the label `needs-local-tests`.
 
 The guest runs as root and cannot boot a nested microVM, so tests of permission refusals and tests that boot Gondolin skip there (see pi-durable-shared's sandbox); run them on a host before merging. The count comes from the check's own output, which the patch can change, so review changes to test scripts as such.
 
@@ -100,14 +100,13 @@ Gondolin needs a Mac with Apple silicon, or 64-bit Intel or AMD Linux with KVM. 
 
 limits.maxCostUsd is enforced before each model request, not only after it:
 
-- The request's input is estimated (Pi's estimate: the last reported token count plus 3.5 characters per token for what follows), raised by 25%, and priced at the model's highest catalog input rate (input, cache read or cache write, over every price tier).
+- The request's input is estimated (Pi's estimate: the last reported token count plus 3.5 characters per token for what follows), raised by 25%, and priced at the model's highest catalog input rate (input, cache read, cache write, or twice the input price for a 1-hour cache write, over every price tier).
 - When that leaves less than 256 output tokens in the remaining budget, the request is not sent and the run stops with status `budget`.
 - Otherwise the request's output tokens, thinking included, are capped to what the rest of the budget buys at the highest output rate. A thinking budget is shrunk to half the cap, and under a 2048-token cap the request runs without thinking.
 
 Overshoot that remains, and its bound:
 
 - Input counted higher than the estimate plus 25% (dense text, images, a provider tokenizer far from 3.5 characters per token): the excess input tokens times the input rate.
-- 1-hour cache writes, billed at twice the input price: at most one extra input price for those tokens.
 - A provider-reported billed cost (OpenRouter) above the catalog price: the difference.
 - Providers that enforce a minimum output cap (OpenAI Responses: 16 tokens) stay under the 256-token floor.
 
