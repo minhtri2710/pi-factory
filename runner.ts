@@ -195,6 +195,8 @@ export function promptWithInputs(factory: Factory, inputs: InputResult[]) {
     ...inputs.map((input) => `\nInput ${input.name}:\n${fenced(input.output)}`)].join("\n");
 }
 
+/** Longer lines are no reporter's, and matching one would take time quadratic in its length. */
+const MAX_LINE = 1000;
 /**
  * Reads test output as it streams (node --test spec/TAP, pytest, vitest/jest, and go test) for skipped tests: the sum of
  * skipped summary totals and the name and reason of each skipped test, at most 100. A check's output tail is too short
@@ -208,10 +210,11 @@ export function skipCounter() {
   const verboseFiles = new Set<string>();
   const addTest = (list: string[], entry: string) => { if (list.length >= 100) return false; list.push(entry); return true; };
   const line = (raw: string) => {
+    if (raw.length > MAX_LINE) return;
     const text = raw.replace(/\u001b\[[0-9;]*m/g, "").trimEnd();
-    const sum = text.match(/^(?:ℹ|#) skipped (\d+)$/)
-      ?? text.match(/^=*.*\b(\d+)\s+skipped\b.*\bin\s+\d+(?:\.\d+)?s\s*=*$/i)
-      ?? text.match(/^\s*Tests:?\s+.*\b(\d+)\s+skipped\b/i);
+    const sum = text.match(/^(?:ℹ|#) skipped (\d{1,9})$/)
+      ?? text.match(/\b(\d{1,9})\s+skipped\b.*\bin\s+\d+(?:\.\d+)?s\s*=*$/i)
+      ?? text.match(/^\s*Tests:?\s+.*\b(\d{1,9})\s+skipped\b/i);
     if (sum) { total += Number(sum[1]); return; }
     const node = text.match(/^\s*﹣ (.+?) \(\d+(?:\.\d+)?m?s\)(?: # (.*))?$/) ?? text.match(/^\s*ok \d+ - (.+?) # SKIP\b ?(.*)$/i);
     if (node) { addTest(tests, node[2] && node[2] !== "SKIP" ? `${node[1]} (${node[2]})` : node[1]!); return; }
@@ -229,12 +232,12 @@ export function skipCounter() {
     const goSkip = text.match(/^\s*--- SKIP:\s+(\S+)(?:\s+\([\d.]+s\))?\s*$/);
     if (goSkip) { addTest(tests, goSkip[1]!); return; }
     if (!/\(\d+\s+tests?\b/i.test(text)) {
-      const jsSkip = text.match(/^\s*[↓○]\s+(?:skipped\s+)?(.+?)(?:\s+\(\d+(?:\.\d+)?m?s\))?(?:\s+\[skipped\])?\s*$/i);
+      const jsSkip = text.match(/^\s*[↓○]\s+(?:skipped\s+)?(\S+(?:\s+\S+)*?)(?:\s+\(\d+(?:\.\d+)?m?s\))?(?:\s+\[skipped\])?$/i);
       if (jsSkip) addTest(tests, jsSkip[1]!);
     }
   };
   return {
-    push(chunk: Buffer) { const lines = (partial + decoder.decode(chunk, { stream: true })).split("\n"); partial = lines.pop()!; lines.forEach(line); },
+    push(chunk: Buffer) { const lines = (partial + decoder.decode(chunk, { stream: true })).split("\n"); partial = lines.pop()!.slice(0, MAX_LINE + 1); lines.forEach(line); },
     done() {
       line(partial + decoder.decode());
       partial = "";

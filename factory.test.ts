@@ -579,6 +579,16 @@ test("skipCounter detects skipped tests from pytest, vitest, jest, and go test o
   });
 });
 
+test("skipCounter ignores a line too long for a reporter and a count too large to be one", () => {
+  const skips = skipCounter();
+  for (const line of ["x".repeat(1000) + " 3 skipped in 1s", "# skipped 1" + "0".repeat(400), "=".repeat(1_000_000), "↓ a" + " ".repeat(1_000_000) + "b", "# skipped 1"]) {
+    const bytes = Buffer.from(line + "\n");
+    for (let at = 0; at < bytes.length; at += 65_536) skips.push(bytes.subarray(at, at + 65_536));
+    if (line.startsWith("# skipped 10")) assert.deepEqual(skips.done(), { skipped: 0, skippedTests: [] });
+  }
+  assert.deepEqual(skips.done(), { skipped: 1, skippedTests: [] });
+});
+
 /**
  * A fake gh on PATH that logs each call and answers from files: no open pull request unless pr-open holds a URL; the
  * repository's labels are those in the file labels (pi-factory without it), listed up to --limit, to which created ones are added, and creating
