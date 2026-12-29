@@ -44,7 +44,7 @@ export function withStore<T>(dir: string, fn: (db: DatabaseSync) => T): T {
   } finally { db.close(); }
 }
 /**
- * Reads the store as it is: opened read-only, so it never creates, migrates or writes it, for reads made often (a run's
+ * Reads the store as it is: opened read-only, so it never creates, resets or writes it, for reads made often (a run's
  * cancel poll). Throws when there is no store.
  */
 export function readStore<T>(dir: string, fn: (db: DatabaseSync) => T): T {
