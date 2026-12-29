@@ -8,11 +8,9 @@ import { test } from "node:test";
 import { fauxAssistantMessage, fauxProvider, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { RELOAD_GRACE_MS } from "@minhtri2710/pi-durable-shared/reload-grace";
+import { vm } from "./factory.test-util.ts";
 import extension from "./index.ts";
 import { withStore } from "./store.ts";
-
-/** Boots a Gondolin microVM, which cannot nest: skipped only inside the sandbox's guest, marked by the variable only it sets. */
-const vm = { skip: process.env.PI_SANDBOX_GUEST === "1" && "boots a Gondolin microVM, which cannot nest inside the sandbox guest; runs on the host" };
 
 /** The extension against a temporary agent dir holding one factory over a fresh repository, with a priced faux model. */
 async function load(options: { hasUI: boolean; confirm?: boolean; fields?: string }) {
