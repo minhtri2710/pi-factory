@@ -39,6 +39,8 @@ test("FACTORY.md: the mode decides the tools, and unknown or unsafe settings are
     [OBSERVE + "\nunattended: true\nschedule: every night", /five-field cron/],
     [OBSERVE + "\npush: true", /unknown field push/],
     [OBSERVE + "\nref: --upload-pack=x", /ref must not start with -/],
+    [OBSERVE.replace("observe", "toString"), /mode must be one of observe, verify, propose/],
+    [OBSERVE + "\ntools: [{ toString: 1 }]", /tools must be a non-empty list of tool names/],
   ];
   for (const [fields, error] of bad) assert.throws(() => parseFactory("f", front(fields)), error, fields);
   assert.throws(() => parseFactory("f", "no frontmatter"), /must start with ---/);

@@ -64,7 +64,7 @@ export function parseFactory(name: string, source: string): Factory {
     if (!isAbsolute(repo)) throw new Error("repo must be an absolute path");
     const ref = meta.ref === undefined ? "HEAD" : text(meta.ref, "ref", 200);
     if (ref.startsWith("-")) throw new Error("ref must not start with -");
-    if (typeof meta.mode !== "string" || !(meta.mode in MODES)) throw new Error(`mode must be one of ${Object.keys(MODES).join(", ")}`);
+    if (typeof meta.mode !== "string" || !Object.hasOwn(MODES, meta.mode)) throw new Error(`mode must be one of ${Object.keys(MODES).join(", ")}`);
     const mode = meta.mode as Mode;
     const model = text(meta.model, "model", 200);
     if (!/^[^/\s]+\/\S+$/.test(model)) throw new Error("model must be provider/model");
@@ -73,7 +73,7 @@ export function parseFactory(name: string, source: string): Factory {
     const allowed: readonly string[] = MODES[mode];
     let tools = [...allowed];
     if (meta.tools !== undefined) {
-      if (!Array.isArray(meta.tools) || !meta.tools.length) throw new Error("tools must be a non-empty list");
+      if (!Array.isArray(meta.tools) || !meta.tools.length || meta.tools.some((tool) => typeof tool !== "string")) throw new Error("tools must be a non-empty list of tool names");
       for (const tool of meta.tools) if (!allowed.includes(tool)) throw new Error(`tool ${tool} is not allowed in mode ${mode}; it allows ${allowed.join(", ")}`);
       tools = [...new Set(meta.tools as string[])];
     }
